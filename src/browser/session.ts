@@ -103,6 +103,15 @@ export async function assertHealthySession(page: Page): Promise<void> {
 
   const bodyText = (await page.locator('body').innerText().catch(() => '')).toLowerCase();
   if (
+    bodyText.includes('precisamos apenas confirmar seu e-mail') ||
+    bodyText.includes('solicite um novo link de confirmação') ||
+    bodyText.includes('please confirm your email')
+  ) {
+    console.warn(
+      '[session] AVISO: O LinkedIn exibe alerta de confirmação de e-mail pendente na conta. O carregamento do Easy Apply pode ser bloqueado até que o e-mail seja confirmado.'
+    );
+  }
+  if (
     bodyText.includes('too many requests') ||
     bodyText.includes('http error 429') ||
     bodyText.includes('you have reached the daily') ||
