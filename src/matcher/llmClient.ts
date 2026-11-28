@@ -21,22 +21,42 @@ export class LlmHttpError extends Error {
 }
 
 /**
+ * Modelo em uso neste processo. Quando o principal cai (503, timeout, 404), passa para o
+ * próximo da lista e fica nele até o fim do run, para não pagar o timeout em toda vaga.
+ */
+let activeModelIndex = 0;
+
+function modelChain(): string[] {
+  const { LLM_MODEL, LLM_FALLBACK_MODELS } = getEnv();
+  return [...new Set([LLM_MODEL, ...LLM_FALLBACK_MODELS])];
+}
+
+/** Erro que indica o modelo fora do ar (vale trocar de modelo em vez de esperar). */
+function isModelUnavailable(error: unknown): boolean {
+  if (error instanceof LlmHttpError) return error.status >= 500 || error.status === 404;
+  return error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
+}
+
+/**
  * Chama o Gemini pedindo JSON e valida com Zod.
- * `maxRetries` vale para falhas de rede/parse (PRD: máx. 1 retry).
- * Erros 429/5xx têm orçamento próprio, com espera crescente ou o `retryDelay` indicado pela API.
+ * `maxRetries` vale para falhas de parse/rede (PRD: máx. 1 retry).
+ * Modelo indisponível (5xx, timeout, 404) → troca para o próximo de LLM_FALLBACK_MODELS na hora.
+ * Sem modelo reserva sobrando, 429/5xx têm orçamento próprio, com espera crescente ou o `retryDelay` da API.
  */
 export async function callGeminiJson<T>(
   prompt: string,
   schema: z.ZodType<T>,
   maxRetries = 1
 ): Promise<T> {
-  const { LLM_API_KEY, LLM_MODEL } = getEnv();
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(LLM_MODEL)}:generateContent`;
+  const { LLM_API_KEY, LLM_TIMEOUT_MS } = getEnv();
+  const models = modelChain();
 
   let normalRetries = 0;
   let throttleRetries = 0;
 
   for (;;) {
+    const model = models[Math.min(activeModelIndex, models.length - 1)]!;
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
     try {
       const response = await fetch(endpoint, {
         method: 'POST',
@@ -44,7 +64,7 @@ export async function callGeminiJson<T>(
           'Content-Type': 'application/json',
           'x-goog-api-key': LLM_API_KEY,
         },
-        signal: AbortSignal.timeout(30_000),
+        signal: AbortSignal.timeout(LLM_TIMEOUT_MS),
         body: JSON.stringify({
           contents: [{ role: 'user', parts: [{ text: prompt }] }],
           generationConfig: {
@@ -68,22 +88,34 @@ export async function callGeminiJson<T>(
 
       return schema.parse(JSON.parse(rawText));
     } catch (error) {
-      if (error instanceof LlmHttpError && error.isThrottle) {
-        if (throttleRetries >= MAX_THROTTLE_RETRIES) throw error;
+      if (isModelUnavailable(error) && activeModelIndex < models.length - 1) {
+        activeModelIndex++;
+        const reason = error instanceof LlmHttpError ? `HTTP ${error.status}` : 'timeout';
+        console.warn(`[llm] ${model} indisponível (${reason}); usando ${models[activeModelIndex]} no restante do run.`);
+        continue;
+      }
+
+      const throttled = (error instanceof LlmHttpError && error.isThrottle) || isModelUnavailable(error);
+      if (throttled && !(error instanceof LlmHttpError && error.status === 404)) {
+        if (throttleRetries >= MAX_THROTTLE_RETRIES) throw toError(error);
         throttleRetries++;
-        const waitMs = Math.min(parseRetryDelayMs(error.body) ?? 10_000 * 2 ** (throttleRetries - 1), MAX_BACKOFF_MS);
-        console.warn(`[llm] HTTP ${error.status}; nova tentativa em ${Math.round(waitMs / 1000)}s (${throttleRetries}/${MAX_THROTTLE_RETRIES}).`);
+        const body = error instanceof LlmHttpError ? error.body : '';
+        const waitMs = Math.min(parseRetryDelayMs(body) ?? 10_000 * 2 ** (throttleRetries - 1), MAX_BACKOFF_MS);
+        const reason = error instanceof LlmHttpError ? `HTTP ${error.status}` : 'timeout';
+        console.warn(`[llm] ${model}: ${reason}; nova tentativa em ${Math.round(waitMs / 1000)}s (${throttleRetries}/${MAX_THROTTLE_RETRIES}).`);
         await sleep(waitMs);
         continue;
       }
 
-      if (normalRetries >= maxRetries) {
-        throw error instanceof Error ? error : new Error(String(error));
-      }
+      if (normalRetries >= maxRetries) throw toError(error);
       normalRetries++;
       await sleep(2_000);
     }
   }
+}
+
+function toError(error: unknown): Error {
+  return error instanceof Error ? error : new Error(String(error));
 }
 
 /** Lê o `retryDelay` (ex.: "34s") que o Gemini devolve no corpo de um 429. */
