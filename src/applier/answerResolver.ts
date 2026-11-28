@@ -200,6 +200,26 @@ function resolveDeterministic(field: FormField, profile: CandidateProfile): stri
     return String(profile.compensation.monthlyBRL);
   }
 
+  // Empresa atual / Cargo atual / Disponibilidade
+  if (
+    q.includes('company where you work') ||
+    q.includes('empresa em que você trabalha') ||
+    q.includes('empresa atual') ||
+    q.includes('current company') ||
+    q.includes('current employer')
+  ) {
+    return profile.fixedAnswers['currentCompany'] ?? 'LG Lugar de Gente';
+  }
+  if (q.includes('cargo atual') || q.includes('current role') || q.includes('current job title')) {
+    return profile.fixedAnswers['currentRole'] ?? 'Desenvolvedor Backend Pleno (.NET / C#)';
+  }
+  if (
+    (q.includes('disponibilidade') || q.includes('availability') || q.includes('when can you start')) &&
+    field.fieldType === 'text'
+  ) {
+    return profile.fixedAnswers['availability'] ?? 'Imediata';
+  }
+
   // Nível de inglês quando há opção direta correspondente
   if (q.includes('inglês') || q.includes('ingles') || q.includes('english')) {
     if (field.options?.length) {

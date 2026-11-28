@@ -275,7 +275,10 @@ export async function extractModalFields(modal: Locator): Promise<FormField[]> {
     const options = fsInfo.labels.map((t) => cleanLinkedInLabel(t)).filter(Boolean);
 
     // Ignora fieldsets de seleção de arquivo de currículo (.pdf / .docx) já tratados por handleResumeIfNeeded
-    if (options.some((o) => /\.(pdf|docx?)\b/i.test(o))) {
+    if (
+      options.some((o) => /\.(pdf|docx?)\b/i.test(o) || /^(pdf|docx?)$/i.test(o)) ||
+      /^(resume|curr[íi]culo)\*?$/i.test(cleanLinkedInLabel(fsInfo.rawLegend))
+    ) {
       continue;
     }
 

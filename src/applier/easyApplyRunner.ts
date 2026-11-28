@@ -159,6 +159,17 @@ export async function runEasyApplyForJob(
         }
       }
 
+      // Na etapa final "Revise sua candidatura" / "Review your application", o botão Enviar fica no fim do scroll
+      const rawSubmitBtn = modal
+        .locator(
+          'button[aria-label*="Submit application" i], button[aria-label*="Enviar candidatura" i], button:has-text("Enviar candidatura"), button:has-text("Submit application")'
+        )
+        .first();
+      if ((await rawSubmitBtn.count().catch(() => 0)) > 0) {
+        await rawSubmitBtn.scrollIntoViewIfNeeded().catch(() => undefined);
+        await sleep(300);
+      }
+
       const submitBtn = modal
         .locator(
           'button[aria-label*="Submit application" i]:visible, button[aria-label*="Enviar candidatura" i]:visible, button:has-text("Enviar candidatura"):visible, button:has-text("Submit application"):visible'
@@ -272,9 +283,8 @@ async function getModalStepSignature(modal: Locator, fields?: FormField[]): Prom
 }
 
 async function detectModalValidationError(modal: Locator): Promise<string | null> {
-  const classicErrorLoc = modal
-    .locator('.artdeco-inline-feedback--error:visible, [role="alert"]:visible')
-    .first();
+  // Nota: NÃO usar [role="alert"] genérico pois o toast verde "Upload do currículo concluído" usa role="alert"
+  const classicErrorLoc = modal.locator('.artdeco-inline-feedback--error:visible').first();
   if (await classicErrorLoc.isVisible().catch(() => false)) {
     const errText = (await classicErrorLoc.innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
     if (errText) return errText;
