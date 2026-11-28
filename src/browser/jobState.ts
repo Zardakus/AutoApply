@@ -33,9 +33,25 @@ const APPLIED_PATTERNS = [
   /\bcandidatou-se\s+em\b/i,
 ];
 
+/**
+ * Interface nova (SDUI): não há classes estáveis para o cabeçalho, então lê o texto do painel
+ * de detalhes só até o título "Sobre a vaga"/"About the job", deixando a descrição de fora.
+ */
+async function semanticTopCardText(page: Page): Promise<string> {
+  return page
+    .evaluate(() => {
+      const root = document.querySelector<HTMLElement>('[data-sdui-screen*="SemanticJobDetails"]');
+      if (!root) return '';
+      const text = root.innerText;
+      const cut = text.search(/\n\s*(Sobre a vaga|About the job)\s*\n/i);
+      return cut > 0 ? text.slice(0, cut) : text.slice(0, 800);
+    })
+    .catch(() => '');
+}
+
 export async function detectJobPageState(page: Page): Promise<JobPageState> {
   const texts = await page.locator(STATUS_REGIONS).allInnerTexts().catch(() => [] as string[]);
-  const text = texts.join('\n');
+  const text = [...texts, await semanticTopCardText(page)].join('\n');
 
   if (EXPIRED_PATTERNS.some((p) => p.test(text))) return 'expired';
   if (APPLIED_PATTERNS.some((p) => p.test(text))) return 'already_applied';

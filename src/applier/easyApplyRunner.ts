@@ -38,7 +38,9 @@ export async function runEasyApplyForJob(
 
   const easyApplyBtn = page
     .locator(
-      'button.jobs-apply-button:visible, button[aria-label*="Easy Apply"]:visible, button[aria-label*="Candidatura simplificada"]:visible'
+      // O "i" torna o aria-label case-insensitive: a interface nova usa
+      // "Usar a candidatura simplificada para esta vaga" (c minúsculo).
+      'button.jobs-apply-button:visible, button[aria-label*="Easy Apply" i]:visible, button[aria-label*="candidatura simplificada" i]:visible'
     )
     .first();
 

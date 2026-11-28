@@ -5,6 +5,20 @@ import { gentleScroll, randomInt, sleep } from '../browser/humanize.js';
 import { buildLinkedInSearchUrl, type SearchQueryConfig } from '../config/searchQueries.js';
 import type { JobRepository } from '../db/jobRepository.js';
 
+/** Interface nova de busca (/jobs/search-results/, SDUI): o ID da vaga vem no componentkey do card. */
+const SEMANTIC_CARD_KEY_PREFIX = 'job-card-component-ref-';
+/** Painel de detalhes da interface nova. */
+export const SEMANTIC_DETAILS_SELECTOR = '[data-sdui-screen*="SemanticJobDetails"]';
+
+const CARD_SELECTOR = [
+  // Interface clássica (/jobs/search/)
+  'li[data-occludable-job-id]',
+  'div.job-card-container[data-job-id]',
+  'div[data-job-id]',
+  // Interface nova: o mesmo componentkey se repete num div interno, por isso o filtro por role
+  `[role="button"][componentkey^="${SEMANTIC_CARD_KEY_PREFIX}"]`,
+].join(', ');
+
 export interface CollectOptions {
   queries: SearchQueryConfig[];
   maxJobsPerRun: number;
@@ -57,7 +71,7 @@ export async function collectEasyApplyJobs(
         await sleep(500);
       }
 
-      const cards = page.locator('li[data-occludable-job-id], div.job-card-container[data-job-id], div[data-job-id]');
+      const cards = page.locator(CARD_SELECTOR);
       const cardCount = await cards.count();
       if (cardCount === 0) {
         console.log(`[collector] Nenhum card de vaga encontrado na página ${pageIdx + 1}.`);
@@ -70,17 +84,23 @@ export async function collectEasyApplyJobs(
         if (discoveredCount >= options.maxJobsPerRun || shouldStop()) break;
 
         const card = cards.nth(i);
+        const componentKey = await card.getAttribute('componentkey');
+        const isSemanticCard = componentKey?.startsWith(SEMANTIC_CARD_KEY_PREFIX) ?? false;
         const rawJobId =
           (await card.getAttribute('data-occludable-job-id')) ??
-          (await card.getAttribute('data-job-id'));
+          (await card.getAttribute('data-job-id')) ??
+          (isSemanticCard ? componentKey!.slice(SEMANTIC_CARD_KEY_PREFIX.length) : null);
         const jobId = rawJobId?.trim();
 
-        if (!jobId || seenOnPage.has(jobId) || repo.hasJob(jobId)) continue;
+        if (!jobId || !/^\d+$/.test(jobId) || seenOnPage.has(jobId) || repo.hasJob(jobId)) continue;
         seenOnPage.add(jobId);
 
         await card.scrollIntoViewIfNeeded().catch(() => undefined);
         const clickableTitle = card.locator('a.job-card-container__link, a.job-card-list__title--link, a').first();
-        if (await clickableTitle.isVisible().catch(() => false)) {
+        if (isSemanticCard) {
+          // Interface nova: o card inteiro é o botão (role="button"); não há link de título.
+          await card.click().catch(() => undefined);
+        } else if (await clickableTitle.isVisible().catch(() => false)) {
           await clickableTitle.click().catch(() => card.click().catch(() => undefined));
         } else {
           await card.click().catch(() => undefined);
@@ -123,15 +143,20 @@ export async function collectEasyApplyJobs(
 async function waitForSelectedJob(page: Page, jobId: string): Promise<boolean> {
   try {
     await page.waitForFunction(
-      (id) => {
+      ({ id, semanticDetails }) => {
         const titleLink = document.querySelector(
-          '.job-details-jobs-unified-top-card__job-title a, .jobs-unified-top-card__job-title a, .jobs-details__main-content a[href*="/jobs/view/"]'
+          [
+            '.job-details-jobs-unified-top-card__job-title a',
+            '.jobs-unified-top-card__job-title a',
+            '.jobs-details__main-content a[href*="/jobs/view/"]',
+            `${semanticDetails} a[href*="/jobs/view/"]`,
+          ].join(', ')
         );
         const href = titleLink?.getAttribute('href');
         if (href) return href.includes(`/jobs/view/${id}`);
         return new URL(window.location.href).searchParams.get('currentJobId') === id;
       },
-      jobId,
+      { id: jobId, semanticDetails: SEMANTIC_DETAILS_SELECTOR },
       { timeout: 8_000 }
     );
     return true;
@@ -153,11 +178,82 @@ async function extractJobDetails(
   status: 'discovered' | 'already_applied' | 'expired';
 } | null> {
   await page
-    .locator('#job-details, .jobs-description__content, .jobs-box__html-content')
+    .locator(
+      `#job-details, .jobs-description__content, .jobs-box__html-content, ${SEMANTIC_DETAILS_SELECTOR} [data-testid="expandable-text-box"]`
+    )
     .first()
     .waitFor({ state: 'visible', timeout: 5000 })
     .catch(() => undefined);
 
+  const semantic = await extractSemanticJobDetails(page, linkedinJobId);
+  const fields = semantic ?? (await extractClassicJobDetails(page));
+  if (!fields.title || !fields.description) return null;
+
+  const pageState = await detectJobPageState(page);
+  const status: 'discovered' | 'already_applied' | 'expired' =
+    pageState === 'open' ? 'discovered' : pageState;
+
+  return {
+    linkedinJobId,
+    title: fields.title,
+    company: fields.company || 'Empresa não identificada',
+    location: fields.location || null,
+    url: `https://www.linkedin.com/jobs/view/${linkedinJobId}/`,
+    description: fields.description,
+    status,
+  };
+}
+
+interface DetailFields {
+  title: string;
+  company: string;
+  location: string;
+  description: string;
+}
+
+/**
+ * Interface nova (SDUI): as classes CSS são geradas e mudam a cada versão, então a leitura
+ * usa só estrutura e atributos estáveis (link /jobs/view/, link /company/, data-testid).
+ * Devolve null se o painel novo não estiver na página.
+ */
+async function extractSemanticJobDetails(page: Page, jobId: string): Promise<DetailFields | null> {
+  return page
+    .evaluate(
+      ({ id, detailsSelector }) => {
+        const root = document.querySelector(detailsSelector);
+        if (!root) return null;
+
+        const titleLink =
+          root.querySelector<HTMLAnchorElement>(`a[href*="/jobs/view/${id}"]`) ??
+          root.querySelector<HTMLAnchorElement>('a[href*="/jobs/view/"]');
+        const title = titleLink?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+
+        const companyLink = root.querySelector<HTMLAnchorElement>('a[href*="/company/"]');
+        const company = companyLink?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+
+        // Linha logo abaixo do título: "Brasil · há 3 dias · Mais de 100 candidaturas"
+        let location = '';
+        let node: Element | null = titleLink?.closest('[data-display-contents]') ?? titleLink?.parentElement ?? null;
+        while (node && !location) {
+          node = node.nextElementSibling;
+          if (node?.tagName === 'P') {
+            location = (node.textContent ?? '').split('·')[0]?.replace(/\s+/g, ' ').trim() ?? '';
+          }
+        }
+
+        // A primeira caixa expansível do painel é "Sobre a vaga" (a segunda é "Sobre a empresa").
+        const descriptionBox = root.querySelector<HTMLElement>('[data-testid="expandable-text-box"]');
+        const description = descriptionBox?.innerText.trim() ?? '';
+
+        return { title, company, location, description };
+      },
+      { id: jobId, detailsSelector: SEMANTIC_DETAILS_SELECTOR }
+    )
+    .catch(() => null);
+}
+
+/** Interface clássica (/jobs/search/). */
+async function extractClassicJobDetails(page: Page): Promise<DetailFields> {
   const rawTitle = (
     await page
       .locator(
@@ -197,19 +293,5 @@ async function extractJobDetails(
       .catch(() => '')
   ).trim();
 
-  if (!title || !description) return null;
-
-  const pageState = await detectJobPageState(page);
-  const status: 'discovered' | 'already_applied' | 'expired' =
-    pageState === 'open' ? 'discovered' : pageState;
-
-  return {
-    linkedinJobId,
-    title,
-    company: company || 'Empresa não identificada',
-    location: location || null,
-    url: `https://www.linkedin.com/jobs/view/${linkedinJobId}/`,
-    description,
-    status,
-  };
+  return { title, company, location, description };
 }
