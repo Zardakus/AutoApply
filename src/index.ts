@@ -13,7 +13,7 @@ import {
 import { pauseBetweenJobs } from './browser/humanize.js';
 import { collectEasyApplyJobs } from './collector/linkedinCollector.js';
 import { evaluateJobMatch } from './matcher/matchService.js';
-import { runEasyApplyForJob, SelectorFailureError } from './applier/easyApplyRunner.js';
+import { AccountBlockedError, runEasyApplyForJob, SelectorFailureError } from './applier/easyApplyRunner.js';
 import { isShutdownRequested, requestShutdown } from './runtime/shutdown.js';
 
 /** Falhas seguidas da LLM na triagem antes de desistir do restante (provável cota esgotada). */
@@ -166,6 +166,10 @@ async function main(): Promise<void> {
       finalStatus = err.reason;
       errorMessage = err.message;
       console.error(`[security-abort] ${err.message}`);
+    } else if (err instanceof AccountBlockedError) {
+      finalStatus = 'failed';
+      errorMessage = err.message;
+      console.error(`[conta] ${err.message}`);
     } else if (isShutdownRequested()) {
       // Erro causado pelo próprio encerramento (ex.: navegador fechando): não é falha.
       errorMessage = errorMessageOf(err);
