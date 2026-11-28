@@ -5,26 +5,15 @@ import {
   isAuthenticatedSession,
   openPersistentContext,
   releaseProfileLock,
+  waitForInteractiveLogin,
 } from '../browser/session.js';
 import { sleep } from '../browser/humanize.js';
 
 async function waitForActiveSessionOrEnter(page: import('playwright').Page): Promise<void> {
-  let stopped = false;
-
   const pollAuth = (async () => {
-    while (!stopped) {
-      const url = page.url();
-      const onLoginOrChallenge =
-        url.includes('/login') ||
-        url.includes('/uas/login') ||
-        url.includes('/checkpoint/') ||
-        url.includes('/challenge/');
-      if (!onLoginOrChallenge && (await isAuthenticatedSession(page))) {
-        console.log(`\n[login] Sessão autenticada detectada automaticamente (${url}).`);
-        await sleep(2000);
-        return;
-      }
-      await sleep(1500);
+    const ok = await waitForInteractiveLogin(page, 300_000);
+    if (ok) {
+      console.log(`\n[login] Sessão autenticada detectada automaticamente (${page.url()}).`);
     }
   })();
 
@@ -40,7 +29,6 @@ async function waitForActiveSessionOrEnter(page: import('playwright').Page): Pro
       rl.question('Quando o feed carregar normalmente, pressione ENTER aqui (ou aguarde a detecção automática)... '),
     ]);
   } finally {
-    stopped = true;
     rl.close();
   }
 }
@@ -51,7 +39,7 @@ async function main(): Promise<void> {
   try {
     const page = context.pages()[0] ?? (await context.newPage());
     await page.goto('https://www.linkedin.com/feed/', { waitUntil: 'domcontentloaded' });
-    await sleep(1500);
+    await sleep(2500);
 
     if (await isAuthenticatedSession(page)) {
       console.log('[login] Sessão do LinkedIn já está autenticada e ativa em profiles/linkedin-chromium/.');
