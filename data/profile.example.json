@@ -1,0 +1,40 @@
+{
+  "fullName": "Seu Nome Completo",
+  "email": "seu@email.com",
+  "phoneCountryCode": "+55",
+  "phoneNumber": "62999999999",
+  "city": "Goiânia",
+  "state": "Goiás",
+  "country": "Brasil",
+  "linkedinUrl": "https://www.linkedin.com/in/seu-perfil",
+  "githubUrl": "https://github.com/seu-usuario",
+  "targetRoles": [
+    "Backend Developer",
+    "Full-Stack Developer",
+    ".NET Developer"
+  ],
+  "totalExperienceYears": 4,
+  "educationLevel": "Ensino Superior Completo",
+  "experienceYearsBySkill": {
+    "C#": 4,
+    ".NET": 4,
+    "SQL Server": 5,
+    "Node.js": 3,
+    "TypeScript": 2,
+    "React": 3
+  },
+  "compensation": {
+    "monthlyBRL": 12000,
+    "contractTypes": ["CLT", "PJ"]
+  },
+  "noticePeriodDays": 0,
+  "workAuthorization": {
+    "brazil": true,
+    "requiresSponsorship": false
+  },
+  "englishLevel": "Intermediate",
+  "fixedAnswers": {
+    "availability": "Imediata",
+    "remotePreference": "Sim"
+  }
+}

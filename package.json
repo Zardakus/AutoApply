@@ -1,0 +1,25 @@
+{
+  "name": "auto-apply-mvp",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "login": "tsx src/cli/login.ts",
+    "run:dry": "tsx src/index.ts --mode=dry",
+    "run:auto": "tsx src/index.ts --mode=auto",
+    "retry:review": "tsx src/index.ts --mode=retry_review",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "better-sqlite3": "^13.2.0",
+    "dotenv": "^16.4.7",
+    "playwright": "^1.50.0",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.12",
+    "@types/node": "^22.10.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}

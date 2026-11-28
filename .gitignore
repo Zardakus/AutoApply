@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.env
+data/auto_apply.db
+data/auto_apply.db-shm
+data/auto_apply.db-wal
+data/resume.pdf
+profiles/linkedin-chromium/
+profiles/.lock
+logs/screenshots/*.png
+
+# Dados pessoais (repositório público)
+data/profile.json
+data/*.pdf
