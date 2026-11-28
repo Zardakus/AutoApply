@@ -220,6 +220,45 @@ function resolveDeterministic(field: FormField, profile: CandidateProfile): stri
     return profile.fixedAnswers['availability'] ?? 'Imediata';
   }
 
+  // Como conheceu a vaga (LinkedIn)
+  if (
+    q.includes('how did you hear') ||
+    q.includes('where did you hear') ||
+    q.includes('como conheceu') ||
+    q.includes('como ficou sabendo') ||
+    q.includes('onde viu')
+  ) {
+    if (field.options?.length) {
+      const liOpt = field.options.find((o) => o.toLowerCase().includes('linkedin'));
+      if (liOpt) return liOpt;
+    }
+    return profile.fixedAnswers['howDidYouHear'] ?? 'LinkedIn';
+  }
+
+  // Parentes / conhecidos na empresa
+  if (q.includes('relatives') || q.includes('parentes') || q.includes('acquaintances')) {
+    return matchBooleanOption(field.options, false);
+  }
+
+  // Acessibilidade / PcD
+  if (
+    q.includes('accessibility') ||
+    q.includes('acessibilidade') ||
+    q.includes('disability') ||
+    q.includes('deficiência') ||
+    q.includes('pcd')
+  ) {
+    return matchBooleanOption(field.options, false);
+  }
+
+  // Trabalho presencial diário fora da cidade do candidato
+  if (
+    (q.includes('on-site work') || q.includes('trabalho presencial') || q.includes('atuar presencialmente')) &&
+    !q.includes(profile.city.toLowerCase())
+  ) {
+    return matchBooleanOption(field.options, false);
+  }
+
   // Nível de inglês quando há opção direta correspondente
   if (q.includes('inglês') || q.includes('ingles') || q.includes('english')) {
     if (field.options?.length) {
