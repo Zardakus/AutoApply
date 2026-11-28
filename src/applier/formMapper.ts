@@ -15,7 +15,13 @@ function cleanLinkedInLabel(raw: string): string {
   const lines = raw
     .split(/\r?\n/)
     .map((l) => l.replace(/\s+/g, ' ').trim())
-    .filter((l) => l && !/^(required|obrigatório|\*)$/i.test(l));
+    .filter(
+      (l) =>
+        l &&
+        !/^(required|obrigatório|\*)$/i.test(l) &&
+        !/^\d+\s*\/\s*\d+$/.test(l) &&
+        !/^(additional questions|perguntas adicionais)$/i.test(l)
+    );
 
   if (lines.length === 0) return '';
 
@@ -28,15 +34,108 @@ function cleanLinkedInLabel(raw: string): string {
   return first;
 }
 
-async function detectIsRequired(loc: Locator, labelLoc: Locator | null, rawLabelText: string): Promise<boolean> {
-  if ((await loc.getAttribute('required')) !== null) return true;
-  if ((await loc.getAttribute('aria-required')) === 'true') return true;
-  if (/\b(required|obrigatório)\b|\*/i.test(rawLabelText)) return true;
-  if (labelLoc) {
-    const classAttr = (await labelLoc.getAttribute('class').catch(() => '')) ?? '';
-    if (classAttr.includes('--is-required') || classAttr.includes('required')) return true;
-  }
-  return false;
+/**
+ * Extrai o rótulo e a obrigatoriedade de um input/select/textarea diretamente no DOM
+ * (sem timeout de Locator quando <label for="id"> não existe na interface SDUI).
+ */
+async function inspectInputDom(loc: Locator): Promise<{
+  rawLabel: string;
+  isRequiredAttr: boolean;
+  tagName: string;
+  rawType: string;
+  isNumericInputMode: boolean;
+}> {
+  return loc.evaluate((el) => {
+    const htmlEl = el as HTMLElement;
+    const inputEl = el as HTMLInputElement;
+    const tagName = el.tagName.toLowerCase();
+    const rawType = (inputEl.getAttribute('type') ?? 'text').toLowerCase();
+    const isNumericInputMode =
+      inputEl.getAttribute('inputmode') === 'numeric' || rawType === 'number';
+
+    let rawLabel = '';
+    let labelClass = '';
+
+    // 1. <label for="id">
+    if (el.id) {
+      const esc = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(el.id) : el.id.replace(/"/g, '\\"');
+      const forLabel = document.querySelector(`label[for="${esc}"]`) as HTMLElement | null;
+      if (forLabel) {
+        rawLabel = forLabel.innerText || forLabel.textContent || '';
+        labelClass = forLabel.className || '';
+      }
+    }
+
+    // 2. aria-labelledby
+    if (!rawLabel.trim()) {
+      const labelledBy = el.getAttribute('aria-labelledby');
+      if (labelledBy) {
+        const parts = labelledBy
+          .split(/\s+/)
+          .map((id) => document.getElementById(id)?.innerText || document.getElementById(id)?.textContent || '')
+          .filter(Boolean);
+        rawLabel = parts.join(' ');
+      }
+    }
+
+    // 3. Ancestral <label>
+    if (!rawLabel.trim()) {
+      const parentLabel = el.closest('label') as HTMLElement | null;
+      if (parentLabel) {
+        rawLabel = parentLabel.innerText || parentLabel.textContent || '';
+        labelClass = parentLabel.className || '';
+      }
+    }
+
+    // 4. aria-label
+    if (!rawLabel.trim()) {
+      rawLabel = el.getAttribute('aria-label') ?? '';
+    }
+
+    // 5. Interface SDUI: rótulo em <label>, <p> ou <span> irmão/ancestral imediato do campo
+    if (!rawLabel.trim()) {
+      let curr: HTMLElement | null = htmlEl.parentElement;
+      for (let depth = 0; depth < 4 && curr; depth++) {
+        if (curr.tagName === 'DIALOG' || curr.getAttribute('role') === 'dialog') break;
+        const candidates = curr.querySelectorAll('label, legend, p, span');
+        for (const c of Array.from(candidates)) {
+          if (c.contains(el)) continue;
+          const text = ((c as HTMLElement).innerText || c.textContent || '').replace(/\s+/g, ' ').trim();
+          if (
+            text &&
+            text.length >= 2 &&
+            text.length <= 220 &&
+            !/^\d+\s*\/\s*\d+$/.test(text) &&
+            !/^(additional questions|perguntas adicionais)$/i.test(text)
+          ) {
+            rawLabel = text;
+            break;
+          }
+        }
+        if (rawLabel.trim()) break;
+        curr = curr.parentElement;
+      }
+    }
+
+    // 6. Placeholder
+    if (!rawLabel.trim()) {
+      rawLabel = el.getAttribute('placeholder') ?? '';
+    }
+
+    const isRequiredAttr =
+      el.hasAttribute('required') ||
+      el.getAttribute('aria-required') === 'true' ||
+      labelClass.includes('--is-required') ||
+      /\b(required|obrigatório)\b|\*/i.test(rawLabel);
+
+    return {
+      rawLabel,
+      isRequiredAttr,
+      tagName,
+      rawType,
+      isNumericInputMode,
+    };
+  });
 }
 
 export async function extractModalFields(modal: Locator): Promise<FormField[]> {
@@ -51,23 +150,25 @@ export async function extractModalFields(modal: Locator): Promise<FormField[]> {
     const loc = textInputs.nth(i);
     if (!(await loc.isVisible().catch(() => false))) continue;
 
-    const id = await loc.getAttribute('id');
-    const labelLoc = id ? modal.locator(`label[for="${id}"]`).first() : null;
-    const rawLabel = labelLoc
-      ? await labelLoc.innerText().catch(() => '')
-      : ((await loc.getAttribute('aria-label')) ?? (await loc.getAttribute('placeholder')) ?? '');
+    const info = await inspectInputDom(loc).catch(() => ({
+      rawLabel: '',
+      isRequiredAttr: false,
+      tagName: 'input',
+      rawType: 'text',
+      isNumericInputMode: false,
+    }));
 
-    const label = cleanLinkedInLabel(rawLabel) || 'Campo sem rótulo';
-    const rawType = ((await loc.getAttribute('type')) ?? 'text').toLowerCase();
-    const isRequired = await detectIsRequired(loc, labelLoc, rawLabel);
+    if (['radio', 'checkbox', 'file', 'hidden', 'submit', 'button'].includes(info.rawType)) {
+      continue;
+    }
+
+    const label = cleanLinkedInLabel(info.rawLabel) || 'Campo sem rótulo';
     const currentValue = ((await loc.inputValue().catch(() => '')) || '').trim() || null;
-    const tagName = await loc.evaluate((el) => el.tagName.toLowerCase()).catch(() => 'input');
-    const isNumericInputMode = (await loc.getAttribute('inputmode')) === 'numeric' || rawType === 'number';
 
     fields.push({
       label,
-      fieldType: isNumericInputMode ? 'number' : tagName === 'textarea' ? 'textarea' : 'text',
-      isRequired,
+      fieldType: info.isNumericInputMode ? 'number' : info.tagName === 'textarea' ? 'textarea' : 'text',
+      isRequired: info.isRequiredAttr,
       currentValue,
       locator: loc,
     });
@@ -80,14 +181,15 @@ export async function extractModalFields(modal: Locator): Promise<FormField[]> {
     const loc = selects.nth(i);
     if (!(await loc.isVisible().catch(() => false))) continue;
 
-    const id = await loc.getAttribute('id');
-    const labelLoc = id ? modal.locator(`label[for="${id}"]`).first() : null;
-    const rawLabel = labelLoc
-      ? await labelLoc.innerText().catch(() => '')
-      : ((await loc.getAttribute('aria-label')) ?? '');
+    const info = await inspectInputDom(loc).catch(() => ({
+      rawLabel: '',
+      isRequiredAttr: false,
+      tagName: 'select',
+      rawType: 'select',
+      isNumericInputMode: false,
+    }));
 
-    const label = cleanLinkedInLabel(rawLabel) || 'Seleção sem rótulo';
-    const isRequired = await detectIsRequired(loc, labelLoc, rawLabel);
+    const label = cleanLinkedInLabel(info.rawLabel) || 'Seleção sem rótulo';
     const options = (await loc.locator('option').allInnerTexts())
       .map((o) => o.trim())
       .filter(
@@ -107,7 +209,7 @@ export async function extractModalFields(modal: Locator): Promise<FormField[]> {
     fields.push({
       label,
       fieldType: 'select',
-      isRequired,
+      isRequired: info.isRequiredAttr,
       currentValue,
       options,
       locator: loc,
@@ -121,28 +223,64 @@ export async function extractModalFields(modal: Locator): Promise<FormField[]> {
     const fsLoc = fieldsets.nth(i);
     if (!(await fsLoc.isVisible().catch(() => false))) continue;
 
-    const legendLoc = fsLoc.locator('legend').first();
-    const rawLegend = await legendLoc.innerText().catch(() => 'Pergunta de múltipla escolha');
-    const label = cleanLinkedInLabel(rawLegend) || 'Pergunta de múltipla escolha';
-    const options = (await fsLoc.locator('label').allInnerTexts())
-      .map((t) => cleanLinkedInLabel(t))
-      .filter(Boolean);
+    const fsInfo = await fsLoc
+      .evaluate((fs) => {
+        const legend = fs.querySelector('legend');
+        let rawLegend = (legend?.innerText || legend?.textContent || '').trim();
+        if (!rawLegend) {
+          rawLegend = fs.getAttribute('aria-label') ?? '';
+        }
+        if (!rawLegend) {
+          const labelledBy = fs.getAttribute('aria-labelledby');
+          if (labelledBy) {
+            rawLegend = labelledBy
+              .split(/\s+/)
+              .map((id) => document.getElementById(id)?.innerText || '')
+              .join(' ')
+              .trim();
+          }
+        }
+        if (!rawLegend) {
+          const firstTextEl = fs.querySelector('p, span');
+          if (firstTextEl && !firstTextEl.closest('label')) {
+            rawLegend = ((firstTextEl as HTMLElement).innerText || firstTextEl.textContent || '').trim();
+          }
+        }
 
-    let currentValue: string | null = null;
-    const checkedRadio = fsLoc.locator('input[type="radio"]:checked').first();
-    if ((await checkedRadio.count()) > 0) {
-      const checkedId = await checkedRadio.getAttribute('id');
-      if (checkedId) {
-        const checkedLabel = await fsLoc
-          .locator(`label[for="${checkedId}"]`)
-          .first()
-          .innerText()
-          .catch(() => '');
-        currentValue = cleanLinkedInLabel(checkedLabel) || (await checkedRadio.getAttribute('value')) || '__checked__';
-      } else {
-        currentValue = (await checkedRadio.getAttribute('value')) || '__checked__';
-      }
+        const labels = Array.from(fs.querySelectorAll('label')).map((l) =>
+          ((l as HTMLElement).innerText || l.textContent || '').replace(/\s+/g, ' ').trim()
+        );
+
+        const checked = fs.querySelector('input[type="radio"]:checked') as HTMLInputElement | null;
+        let checkedText: string | null = null;
+        if (checked) {
+          if (checked.id) {
+            const esc = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(checked.id) : checked.id;
+            const lbl = fs.querySelector(`label[for="${esc}"]`) as HTMLElement | null;
+            checkedText = (lbl?.innerText || lbl?.textContent || '').trim() || null;
+          }
+          if (!checkedText) {
+            const parentLbl = checked.closest('label') as HTMLElement | null;
+            checkedText = (parentLbl?.innerText || parentLbl?.textContent || '').trim() || null;
+          }
+          if (!checkedText) {
+            checkedText = checked.value || '__checked__';
+          }
+        }
+
+        return { rawLegend, labels, checkedText };
+      })
+      .catch(() => ({ rawLegend: '', labels: [] as string[], checkedText: null as string | null }));
+
+    const options = fsInfo.labels.map((t) => cleanLinkedInLabel(t)).filter(Boolean);
+
+    // Ignora fieldsets de seleção de arquivo de currículo (.pdf / .docx) já tratados por handleResumeIfNeeded
+    if (options.some((o) => /\.(pdf|docx?)\b/i.test(o))) {
+      continue;
     }
+
+    const label = cleanLinkedInLabel(fsInfo.rawLegend) || 'Pergunta de múltipla escolha';
+    const currentValue = fsInfo.checkedText ? cleanLinkedInLabel(fsInfo.checkedText) || fsInfo.checkedText : null;
 
     fields.push({
       label,
@@ -162,26 +300,27 @@ export async function extractModalFields(modal: Locator): Promise<FormField[]> {
     const id = (await loc.getAttribute('id')) ?? '';
     if (id.includes('follow-company')) continue;
 
-    const labelLoc = id ? modal.locator(`label[for="${id}"]`).first() : null;
-    const isVisible =
-      (await loc.isVisible().catch(() => false)) ||
-      (labelLoc ? await labelLoc.isVisible().catch(() => false) : false);
+    const isVisible = await loc.isVisible().catch(() => false);
     if (!isVisible) continue;
 
-    const rawLabel = labelLoc
-      ? await labelLoc.innerText().catch(() => '')
-      : ((await loc.getAttribute('aria-label')) ?? '');
-    const label = cleanLinkedInLabel(rawLabel) || 'Caixa de confirmação';
-    const isRequired = await detectIsRequired(loc, labelLoc, rawLabel);
+    const info = await inspectInputDom(loc).catch(() => ({
+      rawLabel: '',
+      isRequiredAttr: false,
+      tagName: 'input',
+      rawType: 'checkbox',
+      isNumericInputMode: false,
+    }));
+
+    const label = cleanLinkedInLabel(info.rawLabel) || 'Caixa de confirmação';
     const isChecked = await loc.isChecked().catch(() => false);
 
     fields.push({
       label,
       fieldType: 'checkbox',
-      isRequired,
+      isRequired: info.isRequiredAttr,
       currentValue: isChecked ? 'true' : null,
       options: ['true', 'false'],
-      locator: labelLoc ?? loc,
+      locator: loc,
     });
   }
 

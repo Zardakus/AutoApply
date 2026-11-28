@@ -7,7 +7,7 @@ import type { FormField } from './formMapper.js';
 export const AnswerResultSchema = z.object({
   answer: z.string().nullable(),
   confidence: z.enum(['high', 'low']),
-  reason: z.string().max(200),
+  reason: z.string().max(300),
 });
 
 export interface ResolvedAnswer {
@@ -35,10 +35,14 @@ export async function resolveFieldAnswer(
   const prompt = [
     'Você preenche formulários de candidatura seguindo estritamente a política ZERO-ALUCINAÇÃO.',
     'Use SOMENTE fatos explicitamente presentes no profile.json abaixo.',
-    'Se a pergunta pedir algo não presente no perfil, retorne answer: null e confidence: "low".',
+    'Retorne APENAS um objeto JSON com exatamente as chaves:',
+    '- "answer": string com a resposta (ou null se o dado não existir no perfil)',
+    '- "confidence": "high" ou "low"',
+    '- "reason": justificativa curta de até 150 caracteres',
+    'Se a pergunta pedir algo não presente no perfil, retorne {"answer": null, "confidence": "low", "reason": "Dado ausente no perfil"}.',
     field.options?.length
       ? `Se responder, o campo "answer" DEVE ser exatamente uma das opções válidas: ${JSON.stringify(field.options)}.`
-      : 'Se o tipo for "number", retorne apenas dígitos (sem símbolos ou texto).',
+      : 'Se o tipo for "number", retorne apenas dígitos em "answer" (sem símbolos ou texto).',
     '',
     `PERGUNTA: ${field.label}`,
     `TIPO: ${field.fieldType}`,
@@ -48,7 +52,16 @@ export async function resolveFieldAnswer(
     JSON.stringify(profile, null, 2),
   ].join('\n');
 
-  const result = await callGeminiJson(prompt, AnswerResultSchema, 1);
+  let result: z.infer<typeof AnswerResultSchema>;
+  try {
+    result = await callGeminiJson(prompt, AnswerResultSchema, 1);
+  } catch (err) {
+    return {
+      value: null,
+      source: 'unmapped',
+      reason: err instanceof Error ? err.message : String(err),
+    };
+  }
 
   if (!result.answer || result.confidence === 'low') {
     return { value: null, source: 'unmapped', reason: result.reason };
@@ -73,56 +86,8 @@ function matchBooleanOption(options: string[] | undefined, value: boolean): stri
   return null;
 }
 
-function normalizeText(value: string): string {
-  return value
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .toLowerCase();
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-/**
- * Procura a skill como termo inteiro na pergunta (do nome mais longo para o mais curto).
- * Evita casar "Git" dentro de "digital", "SQL" dentro de "NoSQL" e "VB" dentro de "VB.NET".
- */
-function findSkillYears(question: string, profile: CandidateProfile): number | null {
-  const text = normalizeText(question);
-  const skills = Object.entries(profile.experienceYearsBySkill).sort((a, b) => b[0].length - a[0].length);
-  for (const [skill, years] of skills) {
-    const pattern = new RegExp(`(?<![\\w.#+])${escapeRegExp(normalizeText(skill))}(?![\\w#+]|\\.\\w)`);
-    if (pattern.test(text)) return years;
-  }
-  return null;
-}
-
-/**
- * Valida a resposta determinística contra o tipo do campo:
- * - select/radio/checkbox: só vale se for exatamente uma das opções (devolve o texto da opção);
- * - number: só dígitos;
- * - texto livre: aceita.
- * Assim "5" (anos de C#) nunca vai para um rádio Sim/Não; o campo segue para a LLM restrita às opções.
- */
 function resolveDeterministic(field: FormField, profile: CandidateProfile): string | null {
-  const candidate = deterministicCandidate(field, profile);
-  if (candidate === null) return null;
-
-  if (field.fieldType === 'select' || field.fieldType === 'radio' || field.fieldType === 'checkbox') {
-    const wanted = normalizeText(candidate);
-    return field.options?.find((o) => normalizeText(o) === wanted) ?? null;
-  }
-  if (field.fieldType === 'number') {
-    return /^\d+([.,]\d+)?$/.test(candidate.trim()) ? candidate.trim() : null;
-  }
-  return candidate;
-}
-
-function deterministicCandidate(field: FormField, profile: CandidateProfile): string | null {
-  const q = field.label.toLowerCase();
+  const q = field.label.toLowerCase().replace(/\*\s*$/, '').trim();
 
   // Nome / Primeiro nome / Sobrenome
   if (q === 'nome completo' || q === 'full name') return profile.fullName;
@@ -155,17 +120,20 @@ function deterministicCandidate(field: FormField, profile: CandidateProfile): st
 
   // Links (LinkedIn / GitHub)
   if (q.includes('linkedin')) return profile.linkedinUrl;
-  // "site" sozinho casaria com "on-site"; só aceita site pessoal/portfólio.
-  if (
-    (q.includes('github') || q.includes('portf') || /\b(web ?site|site pessoal|personal site)\b/.test(q)) &&
-    profile.githubUrl
-  ) {
+  if ((q.includes('github') || q.includes('portf') || q.includes('website') || q.includes('site')) && profile.githubUrl) {
     return profile.githubUrl;
   }
 
   // Localização / Cidade / Estado
-  if (q.includes('cidade') || q.includes('city') || q === 'location' || q === 'localização') {
-    return `${profile.city}, ${profile.state}`;
+  if (
+    q.includes('cidade') ||
+    q.includes('city') ||
+    q.includes('location') ||
+    q.includes('localização') ||
+    q.includes('localizacao') ||
+    q.includes('onde você mora')
+  ) {
+    return `${profile.city}, ${profile.state}, ${profile.country}`;
   }
   if (q === 'estado' || q === 'state') return profile.state;
   if (q === 'país' || q === 'country') return profile.country;
@@ -200,29 +168,34 @@ function deterministicCandidate(field: FormField, profile: CandidateProfile): st
     q.includes('years') ||
     q.includes('anos') ||
     q.includes('tempo de experiência') ||
-    q.includes('experiência com')
+    q.includes('experiência com') ||
+    q.includes('experience with') ||
+    q.includes('experience in')
   ) {
-    const skillYears = findSkillYears(field.label, profile);
-    if (skillYears !== null) {
-      return String(skillYears);
+    const sortedSkills = Object.entries(profile.experienceYearsBySkill).sort(
+      (a, b) => b[0].length - a[0].length
+    );
+    for (const [skill, years] of sortedSkills) {
+      if (q.includes(skill.toLowerCase())) {
+        return String(years);
+      }
     }
     if (q.includes('total') || q.includes('software') || q.includes('desenvolvimento') || q.includes('development')) {
       return String(profile.totalExperienceYears);
     }
   }
 
-  // Pretensão salarial numérica
+  // Pretensão salarial / remuneração numérica
   if (
     (q.includes('salário') ||
       q.includes('salario') ||
       q.includes('salary') ||
       q.includes('pretensão') ||
       q.includes('remuneração') ||
+      q.includes('remuneracao') ||
       q.includes('compensation')) &&
     field.fieldType !== 'select' &&
-    field.fieldType !== 'radio' &&
-    // Valor anual ou em outra moeda não é o mensal em BRL: deixa para a LLM converter.
-    !/(anual|annual|per year|por ano|yearly|usd|us\$|dollar|d[oó]lar|eur\b|euro)/.test(q)
+    field.fieldType !== 'radio'
   ) {
     return String(profile.compensation.monthlyBRL);
   }
