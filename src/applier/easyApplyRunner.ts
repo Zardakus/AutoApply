@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { BrowserContext, Locator, Page } from 'playwright';
-import { assertHealthySession, SecurityAbortError } from '../browser/session.js';
+import { assertHealthySession } from '../browser/session.js';
 import { detectJobPageState } from '../browser/jobState.js';
 import { humanType, pauseBetweenFields, randomInt, sleep } from '../browser/humanize.js';
 import { RESUME_PATH, type CandidateProfile } from '../config/profile.js';
@@ -80,13 +80,11 @@ export async function runEasyApplyForJob(
   }
 
   await easyApplyBtn.click();
-  await sleep(randomInt(1500, 2500));
 
-  const modal = page
-    .locator(
-      '.jobs-easy-apply-modal:visible, div[data-test-modal]:visible, div[role="dialog"].artdeco-modal:visible, div[role="dialog"]:visible, dialog[open]:visible'
-    )
-    .first();
+  // Seletor específico: um "div[role=dialog]" genérico pegaria outras sobreposições (ex.: chat de mensagens).
+  const modal = page.locator(MODAL_SELECTOR).first();
+  await modal.waitFor({ state: 'visible', timeout: 8_000 }).catch(() => undefined);
+  await sleep(randomInt(1500, 2500));
   if (!(await modal.isVisible().catch(() => false))) {
     const shot = await saveScreenshot(page, job.linkedin_job_id, 'failed-no-modal');
     repo.markJobOutcome(job.id, 'failed', {
@@ -96,22 +94,17 @@ export async function runEasyApplyForJob(
     throw new SelectorFailureError('Modal Easy Apply não abriu.');
   }
 
-  const modalInitialText = (await modal.innerText().catch(() => '')).toLowerCase();
-  if (
-    modalInitialText.includes('ocorreu um erro ao carregar esta candidatura') ||
-    modalInitialText.includes('error loading this application')
-  ) {
+  // O modal abriu, mas o LinkedIn pode recusar carregar o formulário.
+  const modalInitialText = await modal.innerText().catch(() => '');
+  if (MODAL_LOAD_ERROR.test(modalInitialText)) {
     const shot = await saveScreenshot(page, job.linkedin_job_id, 'failed-modal-load-error');
     await closeModalSafely(modal, page);
-    const bodyText = (await page.locator('body').innerText().catch(() => '')).toLowerCase();
-    if (
-      bodyText.includes('precisamos apenas confirmar seu e-mail') ||
-      bodyText.includes('solicite um novo link de confirmação') ||
-      bodyText.includes('confirm your email')
-    ) {
-      throw new SecurityAbortError(
-        'aborted_captcha',
-        'O LinkedIn bloqueou o carregamento do Easy Apply porque o e-mail da conta ainda não foi confirmado. Confirme o e-mail da conta no LinkedIn antes de rodar novamente.'
+    const bodyText = await page.locator('body').innerText().catch(() => '');
+    if (EMAIL_NOT_CONFIRMED.test(bodyText)) {
+      // A vaga não é marcada: continua "queued" para quando a conta estiver liberada.
+      throw new AccountBlockedError(
+        'O LinkedIn não carrega o formulário de candidatura porque o e-mail da conta não foi confirmado. ' +
+          'Confirme o e-mail (aviso no topo do LinkedIn) e rode de novo; as vagas continuam na fila.'
       );
     }
     repo.markJobOutcome(job.id, 'failed', {
@@ -323,7 +316,7 @@ async function dismissPostApplyModal(page: Page): Promise<void> {
 async function closeModalSafely(modal: Locator, page: Page): Promise<void> {
   const dismissBtn = modal
     .locator(
-      'button[data-test-modal-close-btn], button[aria-label*="Dismiss" i], button[aria-label*="Fechar" i], button[aria-label*="Close" i], button:has(svg)'
+      'button[data-test-modal-close-btn], button[data-dialog-dismiss], button[aria-label*="Dismiss" i], button[aria-label*="Fechar" i], button[aria-label*="Close" i], button:has(svg)'
     )
     .first();
   if (await dismissBtn.isVisible().catch(() => false)) {
