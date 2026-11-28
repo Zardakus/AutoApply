@@ -16,8 +16,8 @@ export const SEARCH_QUERIES: SearchQueryConfig[] = [
     timePostedSeconds: 604800,
   },
   {
-    name: 'fullstack-dotnet-node-remoto',
-    keywords: 'Full Stack ".NET" OR "Node.js"',
+    name: 'dotnet-software-engineer-remoto',
+    keywords: '"C#" OR ".NET" "Software Engineer" OR "Engenheiro de Software" OR "Desenvolvedor"',
     location: 'Brasil',
     remoteOnly: true,
     timePostedSeconds: 604800,

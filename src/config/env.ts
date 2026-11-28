@@ -3,7 +3,7 @@ import { z } from 'zod';
 
 const EnvSchema = z.object({
   LLM_API_KEY: z.string().min(1, 'LLM_API_KEY é obrigatória no .env'),
-  LLM_MODEL: z.string().default('gemini-2.5-flash'),
+  LLM_MODEL: z.string().default('gemini-3.8-flash'),
   MATCH_THRESHOLD: z.coerce.number().int().min(0).max(100).default(80),
   MAX_DAILY_APPLIES: z.coerce.number().int().min(1).max(100).default(20),
   MAX_JOBS_PER_RUN: z.coerce.number().int().min(1).max(200).default(40),

@@ -14,6 +14,10 @@ import { pauseBetweenJobs } from './browser/humanize.js';
 import { collectEasyApplyJobs } from './collector/linkedinCollector.js';
 import { evaluateJobMatch } from './matcher/matchService.js';
 import { runEasyApplyForJob, SelectorFailureError } from './applier/easyApplyRunner.js';
+import { isShutdownRequested, requestShutdown } from './runtime/shutdown.js';
+
+/** Falhas seguidas da LLM na triagem antes de desistir do restante (provável cota esgotada). */
+const MAX_CONSECUTIVE_LLM_FAILURES = 3;
 
 function parseMode(): RunMode {
   const arg = process.argv.find((a) => a.startsWith('--mode='));
@@ -22,6 +26,10 @@ function parseMode(): RunMode {
     return value;
   }
   return 'dry';
+}
+
+function errorMessageOf(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
 }
 
 async function main(): Promise<void> {
@@ -44,12 +52,12 @@ async function main(): Promise<void> {
   let finalStatus: Exclude<RunStatus, 'running'> = 'completed';
   let errorMessage: string | undefined;
   let context: BrowserContext | null = null;
-  let interrupted = false;
 
   const handleSignal = (signal: string) => {
-    console.warn(`\n[cli] Sinal ${signal} recebido. Encerrando com segurança...`);
-    interrupted = true;
-    finalStatus = 'interrupted';
+    console.warn(
+      `\n[cli] Sinal ${signal} recebido. Terminando a etapa atual e encerrando com segurança... (Ctrl+C de novo força a saída)`
+    );
+    requestShutdown();
   };
   process.once('SIGINT', () => handleSignal('SIGINT'));
   process.once('SIGTERM', () => handleSignal('SIGTERM'));
@@ -65,13 +73,34 @@ async function main(): Promise<void> {
         maxJobsPerRun: env.MAX_JOBS_PER_RUN,
         maxPagesPerQuery: env.MAX_PAGES_PER_QUERY,
         runId,
+        shouldStop: isShutdownRequested,
       });
 
-      // Estágio 2: Triagem por Match (LLM + Zod)
+      // Estágio 2: Triagem por Match (LLM + Zod). Falha numa vaga não derruba o run:
+      // ela continua "discovered" e é reavaliada no próximo run.
       const discoveredJobs = repo.listJobsByStatus('discovered', env.MAX_JOBS_PER_RUN);
+      let consecutiveLlmFailures = 0;
       for (const job of discoveredJobs) {
-        if (interrupted) break;
-        const match = await evaluateJobMatch(profile, job);
+        if (isShutdownRequested()) break;
+
+        let match;
+        try {
+          match = await evaluateJobMatch(profile, job);
+          consecutiveLlmFailures = 0;
+        } catch (err) {
+          consecutiveLlmFailures++;
+          console.warn(
+            `[matcher] Falha ao avaliar ${job.title} (${job.company}): ${errorMessageOf(err)}. A vaga segue "discovered".`
+          );
+          if (consecutiveLlmFailures >= MAX_CONSECUTIVE_LLM_FAILURES) {
+            console.error(
+              `[matcher] ${consecutiveLlmFailures} falhas seguidas da LLM; pulando o restante da triagem neste run.`
+            );
+            break;
+          }
+          continue;
+        }
+
         const nextStatus = match.score >= env.MATCH_THRESHOLD ? 'queued' : 'skipped_low_match';
         repo.saveMatchResult(job.id, {
           score: match.score,
@@ -91,7 +120,7 @@ async function main(): Promise<void> {
     let consecutiveSelectorErrors = 0;
 
     for (const job of queue) {
-      if (interrupted) break;
+      if (isShutdownRequested()) break;
 
       if (mode !== 'dry') {
         const appliedLast24h = repo.countAppliedLast24h();
@@ -128,7 +157,7 @@ async function main(): Promise<void> {
         }
       }
 
-      if (!interrupted) {
+      if (!isShutdownRequested()) {
         await pauseBetweenJobs();
       }
     }
@@ -137,12 +166,18 @@ async function main(): Promise<void> {
       finalStatus = err.reason;
       errorMessage = err.message;
       console.error(`[security-abort] ${err.message}`);
+    } else if (isShutdownRequested()) {
+      // Erro causado pelo próprio encerramento (ex.: navegador fechando): não é falha.
+      errorMessage = errorMessageOf(err);
     } else {
       finalStatus = 'failed';
-      errorMessage = err instanceof Error ? err.message : String(err);
+      errorMessage = errorMessageOf(err);
       console.error(`[fatal] ${errorMessage}`);
     }
   } finally {
+    if (isShutdownRequested() && finalStatus === 'completed') {
+      finalStatus = 'interrupted';
+    }
     if (context) {
       await context.close().catch(() => undefined);
     }
@@ -153,4 +188,7 @@ async function main(): Promise<void> {
   }
 }
 
-main();
+main().catch((err) => {
+  console.error(`[fatal] ${errorMessageOf(err)}`);
+  process.exitCode = 1;
+});

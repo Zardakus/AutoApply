@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { BrowserContext, Locator, Page } from 'playwright';
 import { assertHealthySession } from '../browser/session.js';
+import { detectJobPageState } from '../browser/jobState.js';
 import { humanType, pauseBetweenFields, randomInt, sleep } from '../browser/humanize.js';
 import { RESUME_PATH, type CandidateProfile } from '../config/profile.js';
 import type { JobRecord, JobRepository } from '../db/jobRepository.js';
@@ -26,25 +27,26 @@ export async function runEasyApplyForJob(
 ): Promise<RunnerOutcome> {
   const page = context.pages()[0] ?? (await context.newPage());
   await page.goto(job.url, { waitUntil: 'domcontentloaded' });
-  await sleep(randomInt(2000, 3500));
+  await sleep(randomInt(2200, 3500));
   await assertHealthySession(page);
 
-  const mainText = (await page.locator('main').innerText().catch(() => '')).toLowerCase();
-  if (mainText.includes('no longer accepting applications') || mainText.includes('não aceita mais candidaturas')) {
-    repo.markJobOutcome(job.id, 'expired');
-    return 'expired';
-  }
-  if (mainText.includes('candidatou-se') || mainText.includes('applied ')) {
-    repo.markJobOutcome(job.id, 'already_applied');
-    return 'already_applied';
+  const pageState = await detectJobPageState(page);
+  if (pageState !== 'open') {
+    repo.markJobOutcome(job.id, pageState);
+    return pageState;
   }
 
-  const easyApplyBtn = page.locator('button.jobs-apply-button:has-text("Easy Apply"), button.jobs-apply-button:has-text("Candidatura simplificada")').first();
+  const easyApplyBtn = page
+    .locator(
+      'button.jobs-apply-button:visible, button[aria-label*="Easy Apply"]:visible, button[aria-label*="Candidatura simplificada"]:visible'
+    )
+    .first();
+
   if (!(await easyApplyBtn.isVisible().catch(() => false))) {
     const shot = await saveScreenshot(page, job.linkedin_job_id, 'failed-no-button');
     repo.markJobOutcome(job.id, 'failed', {
       screenshotPath: shot,
-      lastError: 'Botão Easy Apply não encontrado na página.',
+      lastError: 'Botão Easy Apply visível não encontrado na página.',
     });
     throw new SelectorFailureError('Botão Easy Apply não encontrado.');
   }
@@ -52,7 +54,9 @@ export async function runEasyApplyForJob(
   await easyApplyBtn.click();
   await sleep(randomInt(1500, 2500));
 
-  const modal = page.locator('.jobs-easy-apply-modal, div[role="dialog"]').first();
+  const modal = page
+    .locator('.jobs-easy-apply-modal, div[data-test-modal], div[role="dialog"].artdeco-modal')
+    .first();
   if (!(await modal.isVisible().catch(() => false))) {
     const shot = await saveScreenshot(page, job.linkedin_job_id, 'failed-no-modal');
     repo.markJobOutcome(job.id, 'failed', {
@@ -63,7 +67,7 @@ export async function runEasyApplyForJob(
   }
 
   try {
-    for (let step = 0; step < 10; step++) {
+    for (let step = 0; step < 12; step++) {
       await handleResumeIfNeeded(modal);
 
       const fields = await extractModalFields(modal);
@@ -94,12 +98,16 @@ export async function runEasyApplyForJob(
         }
 
         if (resolved.source !== 'prefilled' && resolved.value) {
-          await applyValueToField(field, resolved.value);
+          await applyValueToField(field, resolved.value, page);
           await pauseBetweenFields();
         }
       }
 
-      const submitBtn = modal.locator('button[aria-label*="Submit"], button:has-text("Enviar candidatura"), button:has-text("Submit application")').first();
+      const submitBtn = modal
+        .locator(
+          'button[aria-label*="Submit application"]:visible, button[aria-label*="Enviar candidatura"]:visible, button:has-text("Enviar candidatura"):visible, button:has-text("Submit application"):visible'
+        )
+        .first();
       if (await submitBtn.isVisible().catch(() => false)) {
         if (options.dryRun) {
           console.log(`[dry-run] Modal preenchido até Submit para ${job.title} — ${job.company}. Encerrando sem enviar.`);
@@ -112,6 +120,7 @@ export async function runEasyApplyForJob(
         const shot = await saveScreenshot(page, job.linkedin_job_id, confirmed ? 'applied' : 'failed-confirm');
 
         if (!confirmed) {
+          await closeModalSafely(modal, page);
           repo.markJobOutcome(job.id, 'failed', {
             screenshotPath: shot,
             lastError: 'Clique em Submit não gerou confirmação explícita pós-envio.',
@@ -119,11 +128,16 @@ export async function runEasyApplyForJob(
           return 'failed';
         }
 
+        await dismissPostApplyModal(page);
         repo.markJobApplied(job.id, options.runId, shot);
         return 'applied';
       }
 
-      const nextBtn = modal.locator('button[aria-label*="Continue"], button[aria-label*="Review"], button:has-text("Avançar"), button:has-text("Revisar"), button:has-text("Next"), button:has-text("Review")').first();
+      const nextBtn = modal
+        .locator(
+          'button[aria-label*="Continue to next step"]:visible, button[aria-label*="Avançar para a próxima etapa"]:visible, button[aria-label*="Review your application"]:visible, button[aria-label*="Revisar sua candidatura"]:visible, button:has-text("Avançar"):visible, button:has-text("Revisar"):visible, button:has-text("Next"):visible, button:has-text("Review"):visible'
+        )
+        .first();
       if (!(await nextBtn.isVisible().catch(() => false))) {
         const shot = await saveScreenshot(page, job.linkedin_job_id, 'failed-stuck');
         await closeModalSafely(modal, page);
@@ -135,7 +149,20 @@ export async function runEasyApplyForJob(
       }
 
       await nextBtn.click();
-      await sleep(randomInt(1500, 3000));
+      await sleep(randomInt(1500, 2800));
+
+      // Verifica se o LinkedIn exibiu erro de validação inline no passo atual
+      const inlineErrorLoc = modal.locator('.artdeco-inline-feedback--error:visible').first();
+      if (await inlineErrorLoc.isVisible().catch(() => false)) {
+        const errText = (await inlineErrorLoc.innerText().catch(() => 'Erro de validação no formulário')).trim();
+        const shot = await saveScreenshot(page, job.linkedin_job_id, 'needs-review-validation');
+        await closeModalSafely(modal, page);
+        repo.markJobOutcome(job.id, 'needs_review', {
+          screenshotPath: shot,
+          lastError: `Erro de validação do LinkedIn: "${errText}"`,
+        });
+        return 'needs_review';
+      }
     }
 
     const shot = await saveScreenshot(page, job.linkedin_job_id, 'failed-max-steps');
@@ -158,7 +185,9 @@ export async function runEasyApplyForJob(
 
 async function handleResumeIfNeeded(modal: Locator): Promise<void> {
   const alreadySelected = await modal
-    .locator('.jobs-document-upload-redesign-card__container--selected, input[type="radio"][name*="resume"]:checked')
+    .locator(
+      '.jobs-document-upload-redesign-card__container--selected, input[type="radio"][name*="resume"]:checked, [aria-label*="Selected"]:has-text(".pdf"), [aria-label*="Selecionado"]:has-text(".pdf")'
+    )
     .count();
   if (alreadySelected > 0) return;
 
@@ -169,23 +198,52 @@ async function handleResumeIfNeeded(modal: Locator): Promise<void> {
   }
 }
 
-async function applyValueToField(field: FormField, value: string): Promise<void> {
+async function applyValueToField(field: FormField, value: string, page: Page): Promise<void> {
   if (field.fieldType === 'select') {
     await field.locator.selectOption({ label: value }).catch(() => field.locator.selectOption(value));
     return;
   }
   if (field.fieldType === 'radio') {
-    await field.locator.locator(`label:has-text("${value.replace(/"/g, '\"')}")`).first().click();
+    const escaped = value.replace(/"/g, '\\"');
+    const exactLabel = field.locator.locator(`label:text-is("${escaped}")`).first();
+    if (await exactLabel.isVisible().catch(() => false)) {
+      await exactLabel.click();
+    } else {
+      await field.locator.locator(`label:has-text("${escaped}")`).first().click();
+    }
     return;
   }
+  if (field.fieldType === 'checkbox') {
+    if (value === 'true' || /^(yes|sim)$/i.test(value)) {
+      await field.locator.click();
+    }
+    return;
+  }
+
   await humanType(field.locator, value);
+
+  // Caso o campo seja um typeahead/autocomplete (ex: Cidade / Localização no LinkedIn)
+  const roleAttr = (await field.locator.getAttribute('role').catch(() => '')) ?? '';
+  const ariaAuto = (await field.locator.getAttribute('aria-autocomplete').catch(() => '')) ?? '';
+  if (roleAttr === 'combobox' || ariaAuto === 'list' || ariaAuto === 'both') {
+    await sleep(randomInt(900, 1400));
+    const firstOption = page
+      .locator('.basic-typeahead__selectable:visible, [role="listbox"] [role="option"]:visible')
+      .first();
+    if (await firstOption.isVisible().catch(() => false)) {
+      await firstOption.click().catch(async () => {
+        await field.locator.press('ArrowDown');
+        await field.locator.press('Enter');
+      });
+    }
+  }
 }
 
 async function waitForSubmissionConfirmation(page: Page): Promise<boolean> {
   try {
     await page
       .locator(
-        'h2:has-text("Application sent"), h2:has-text("Candidatura enviada"), .artdeco-toast-item:has-text("sent"), .artdeco-toast-item:has-text("enviada")'
+        'h2:has-text("Application sent"), h2:has-text("Candidatura enviada"), h3:has-text("Application sent"), h3:has-text("Candidatura enviada"), .artdeco-toast-item:has-text("sent"), .artdeco-toast-item:has-text("enviada"), .artdeco-modal__header:has-text("Candidatura enviada"), .artdeco-modal__header:has-text("Application sent")'
       )
       .first()
       .waitFor({ state: 'visible', timeout: 10_000 });
@@ -195,14 +253,35 @@ async function waitForSubmissionConfirmation(page: Page): Promise<boolean> {
   }
 }
 
+async function dismissPostApplyModal(page: Page): Promise<void> {
+  const doneBtn = page
+    .locator(
+      'button[aria-label="Dismiss"]:visible, button[aria-label="Fechar"]:visible, button:has-text("Done"):visible, button:has-text("Concluído"):visible'
+    )
+    .first();
+  if (await doneBtn.isVisible().catch(() => false)) {
+    await doneBtn.click().catch(() => undefined);
+    await sleep(500);
+  }
+}
+
 async function closeModalSafely(modal: Locator, page: Page): Promise<void> {
-  const dismissBtn = modal.locator('button[aria-label="Dismiss"], button[aria-label="Fechar"]').first();
+  const dismissBtn = modal
+    .locator(
+      'button[data-test-modal-close-btn], button[aria-label="Dismiss"], button[aria-label="Fechar"]'
+    )
+    .first();
   if (await dismissBtn.isVisible().catch(() => false)) {
     await dismissBtn.click().catch(() => undefined);
-    await sleep(600);
-    const discardBtn = page.locator('button:has-text("Discard"), button:has-text("Descartar")').first();
+    await sleep(700);
+    const discardBtn = page
+      .locator(
+        'button[data-control-name="discard_application_confirm_btn"], button[data-test-dialog-secondary-btn], button:has-text("Discard"), button:has-text("Descartar")'
+      )
+      .first();
     if (await discardBtn.isVisible().catch(() => false)) {
       await discardBtn.click().catch(() => undefined);
+      await sleep(500);
     }
   }
 }
