@@ -43,6 +43,8 @@ const MODAL_SELECTOR = [
 
 const MODAL_LOAD_ERROR = /erro ao carregar esta candidatura|error (loading|occurred while loading) this application/i;
 const EMAIL_NOT_CONFIRMED = /confirmar seu e-mail|confirm your email/i;
+const SDUI_VALIDATION_ERROR =
+  /curr[íi]culo obrigat[óo]rio|resume is required|campo obrigat[óo]rio|this field is required|insira um(a)? .*v[áa]lid|enter a valid|please enter|selecione uma op[çc][ãa]o|please make a selection/i;
 
 export async function runEasyApplyForJob(
   context: BrowserContext,
@@ -115,8 +117,12 @@ export async function runEasyApplyForJob(
   }
 
   try {
-    for (let step = 0; step < 12; step++) {
-      await handleResumeIfNeeded(modal);
+    let lastStepSignature = '';
+    let sameStepCount = 0;
+
+    // Na interface SDUI, o LinkedIn coloca ~1 pergunta por página (chegando a 12-15 páginas por vaga).
+    for (let step = 0; step < 25; step++) {
+      await handleResumeIfNeeded(modal, page);
 
       const fields = await extractModalFields(modal);
       for (const field of fields) {
@@ -153,7 +159,7 @@ export async function runEasyApplyForJob(
 
       const submitBtn = modal
         .locator(
-          'button[aria-label*="Submit application"]:visible, button[aria-label*="Enviar candidatura"]:visible, button:has-text("Enviar candidatura"):visible, button:has-text("Submit application"):visible'
+          'button[aria-label*="Submit application" i]:visible, button[aria-label*="Enviar candidatura" i]:visible, button:has-text("Enviar candidatura"):visible, button:has-text("Submit application"):visible'
         )
         .first();
       if (await submitBtn.isVisible().catch(() => false)) {
@@ -183,7 +189,7 @@ export async function runEasyApplyForJob(
 
       const nextBtn = modal
         .locator(
-          'button[aria-label*="Continue to next step"]:visible, button[aria-label*="Avançar para a próxima etapa"]:visible, button[aria-label*="Review your application"]:visible, button[aria-label*="Revisar sua candidatura"]:visible, button:has-text("Avançar"):visible, button:has-text("Revisar"):visible, button:has-text("Next"):visible, button:has-text("Review"):visible'
+          'button[aria-label*="Continue to next step" i]:visible, button[aria-label*="Avançar para a próxima etapa" i]:visible, button[aria-label*="Review your application" i]:visible, button[aria-label*="Revisar sua candidatura" i]:visible, button:has-text("Avançar"):visible, button:has-text("Revisar"):visible, button:has-text("Next"):visible, button:has-text("Review"):visible'
         )
         .first();
       if (!(await nextBtn.isVisible().catch(() => false))) {
@@ -196,20 +202,47 @@ export async function runEasyApplyForJob(
         return 'failed';
       }
 
+      const stepSignatureBefore = await getModalStepSignature(modal, fields);
+
       await nextBtn.click();
       await sleep(randomInt(1500, 2800));
 
-      // Verifica se o LinkedIn exibiu erro de validação inline no passo atual
-      const inlineErrorLoc = modal.locator('.artdeco-inline-feedback--error:visible').first();
-      if (await inlineErrorLoc.isVisible().catch(() => false)) {
-        const errText = (await inlineErrorLoc.innerText().catch(() => 'Erro de validação no formulário')).trim();
+      // 1. Verifica erro de validação inline (interface clássica e nova SDUI)
+      const validationError = await detectModalValidationError(modal);
+      if (validationError) {
+        // Se o erro for de currículo obrigatório e for a primeira tentativa nesta etapa, tenta enviar o PDF novamente
+        if (/curr[íi]culo|resume/i.test(validationError) && sameStepCount === 0) {
+          sameStepCount++;
+          lastStepSignature = stepSignatureBefore;
+          await handleResumeIfNeeded(modal, page, true);
+          continue;
+        }
+
         const shot = await saveScreenshot(page, job.linkedin_job_id, 'needs-review-validation');
         await closeModalSafely(modal, page);
         repo.markJobOutcome(job.id, 'needs_review', {
           screenshotPath: shot,
-          lastError: `Erro de validação do LinkedIn: "${errText}"`,
+          lastError: `Erro de validação do LinkedIn: "${validationError}"`,
         });
         return 'needs_review';
+      }
+
+      // 2. Verifica se o modal ficou preso exatamente na mesma página após clicar em Avançar
+      const stepSignatureAfter = await getModalStepSignature(modal);
+      if (stepSignatureAfter && stepSignatureAfter === stepSignatureBefore) {
+        sameStepCount++;
+        if (sameStepCount >= 2) {
+          const shot = await saveScreenshot(page, job.linkedin_job_id, 'needs-review-stuck-step');
+          await closeModalSafely(modal, page);
+          repo.markJobOutcome(job.id, 'needs_review', {
+            screenshotPath: shot,
+            lastError: `Modal não avançou após preenchimento da etapa (${stepSignatureAfter}).`,
+          });
+          return 'needs_review';
+        }
+      } else {
+        sameStepCount = 0;
+        lastStepSignature = stepSignatureAfter;
       }
     }
 
@@ -231,18 +264,84 @@ export async function runEasyApplyForJob(
   }
 }
 
-async function handleResumeIfNeeded(modal: Locator): Promise<void> {
-  const alreadySelected = await modal
-    .locator(
-      '.jobs-document-upload-redesign-card__container--selected, input[type="radio"][name*="resume"]:checked, [aria-label*="Selected"]:has-text(".pdf"), [aria-label*="Selecionado"]:has-text(".pdf")'
-    )
-    .count();
-  if (alreadySelected > 0) return;
+async function getModalStepSignature(modal: Locator, fields?: FormField[]): Promise<string> {
+  const text = (await modal.innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+  const pageMatch = text.match(/\b(\d+\s+de\s+\d+\s+p[áa]ginas|\d+\s+of\s+\d+\s+pages|\d+%)\b/i);
+  const labels = fields ? fields.map((f) => f.label).join('|') : '';
+  return `${pageMatch?.[1] ?? text.slice(0, 120)}::${labels}`;
+}
 
+async function detectModalValidationError(modal: Locator): Promise<string | null> {
+  const classicErrorLoc = modal
+    .locator('.artdeco-inline-feedback--error:visible, [role="alert"]:visible')
+    .first();
+  if (await classicErrorLoc.isVisible().catch(() => false)) {
+    const errText = (await classicErrorLoc.innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+    if (errText) return errText;
+  }
+
+  const modalText = await modal.innerText().catch(() => '');
+  const match = modalText.match(SDUI_VALIDATION_ERROR);
+  return match ? match[0].trim() : null;
+}
+
+async function handleResumeIfNeeded(modal: Locator, page: Page, forceUpload = false): Promise<void> {
+  if (!forceUpload) {
+    const alreadySelected = await modal
+      .locator(
+        '.jobs-document-upload-redesign-card__container--selected, input[type="radio"][name*="resume"]:checked, [aria-label*="Selected" i]:has-text(".pdf"), [aria-label*="Selecionado" i]:has-text(".pdf")'
+      )
+      .count()
+      .catch(() => 0);
+    if (alreadySelected > 0) return;
+
+    // Se já houver um card de currículo PDF salvo na conta mas não marcado, seleciona-o
+    const existingPdfRadio = modal
+      .locator('label:has-text(".pdf"), [role="radio"]:has-text(".pdf")')
+      .first();
+    if (await existingPdfRadio.isVisible().catch(() => false)) {
+      await existingPdfRadio.click().catch(() => undefined);
+      await sleep(800);
+      return;
+    }
+  }
+
+  if (!fs.existsSync(RESUME_PATH)) return;
+
+  // 1. Verifica se a etapa tem botão visível "Carregar currículo" / "Upload resume" (interface SDUI e clássica)
+  const uploadBtn = modal
+    .locator(
+      'button:has-text("Carregar currículo"):visible, label:has-text("Carregar currículo"):visible, button:has-text("Upload resume"):visible, label:has-text("Upload resume"):visible, [aria-label*="Carregar currículo" i]:visible, [aria-label*="Upload resume" i]:visible'
+    )
+    .first();
+
+  if (await uploadBtn.isVisible().catch(() => false)) {
+    // Intercepta o filechooser nativo que o botão "Carregar currículo" abre no navegador
+    const chooserPromise = page.waitForEvent('filechooser', { timeout: 4_500 }).catch(() => null);
+    await uploadBtn.click().catch(() => undefined);
+    const fileChooser = await chooserPromise;
+    if (fileChooser) {
+      await fileChooser.setFiles(RESUME_PATH);
+      console.log(`[applier] Currículo enviado via filechooser: ${path.basename(RESUME_PATH)}`);
+      await sleep(randomInt(2500, 3800));
+      return;
+    }
+  }
+
+  // 2. Fallback: input[type="file"] direto no modal ou na página
   const fileInput = modal.locator('input[type="file"]').first();
-  if ((await fileInput.count()) > 0 && fs.existsSync(RESUME_PATH)) {
+  if ((await fileInput.count().catch(() => 0)) > 0) {
     await fileInput.setInputFiles(RESUME_PATH);
-    await sleep(randomInt(1500, 2500));
+    console.log(`[applier] Currículo enviado via input[file] do modal: ${path.basename(RESUME_PATH)}`);
+    await sleep(randomInt(2200, 3500));
+    return;
+  }
+
+  const pageFileInput = page.locator('input[type="file"]').first();
+  if ((await pageFileInput.count().catch(() => 0)) > 0) {
+    await pageFileInput.setInputFiles(RESUME_PATH);
+    console.log(`[applier] Currículo enviado via input[file] da página: ${path.basename(RESUME_PATH)}`);
+    await sleep(randomInt(2200, 3500));
   }
 }
 
