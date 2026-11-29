@@ -8,6 +8,7 @@ data/resume.pdf
 profiles/linkedin-chromium/
 profiles/.lock
 logs/screenshots/*.png
+logs/*.log
 
 # Dados pessoais (repositório público)
 data/profile.json
