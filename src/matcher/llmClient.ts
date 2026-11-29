@@ -31,9 +31,9 @@ function modelChain(): string[] {
   return [...new Set([LLM_MODEL, ...LLM_FALLBACK_MODELS])];
 }
 
-/** Erro que indica o modelo fora do ar (vale trocar de modelo em vez de esperar). */
+/** Erro que indica o modelo fora do ar ou com cota esgotada (vale trocar de modelo em vez de esperar). */
 function isModelUnavailable(error: unknown): boolean {
-  if (error instanceof LlmHttpError) return error.status >= 500 || error.status === 404;
+  if (error instanceof LlmHttpError) return error.status >= 500 || error.status === 404 || error.status === 429;
   return error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
 }
 

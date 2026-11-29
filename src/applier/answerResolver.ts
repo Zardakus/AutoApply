@@ -41,6 +41,11 @@ export async function resolveFieldAnswer(
     }
   }
 
+  // Campos opcionais sem regra determinística não precisam consumir cota da LLM (ex.: perguntas opcionais de diversidade)
+  if (!field.isRequired) {
+    return { value: null, source: 'unmapped', reason: 'Campo opcional sem regra determinística.' };
+  }
+
   // 3. Precedência 3: llm_derived restrito a opções fechadas ou formatação de fatos do profile.json
   const prompt = [
     'Você preenche formulários de candidatura seguindo estritamente a política ZERO-ALUCINAÇÃO.',
@@ -86,8 +91,8 @@ export async function resolveFieldAnswer(
 
 function matchBooleanOption(options: string[] | undefined, value: boolean): string | null {
   if (!options || options.length === 0) return value ? 'Sim' : 'Não';
-  const yesPatterns = [/^(yes|sim|true)$/i, /\b(yes|sim)\b/i];
-  const noPatterns = [/^(no|não|nao|false)$/i, /\b(no|não|nao)\b/i];
+  const yesPatterns = [/^(yes|sim|true)$/i, /\b(yes|sim|i have read and accept|concordo|aceito)\b/i];
+  const noPatterns = [/^(no|não|nao|false)$/i, /\b(no|não|nao|do not|don't|none|nenhum|nenhuma)\b/i];
   const patterns = value ? yesPatterns : noPatterns;
   for (const pat of patterns) {
     const found = options.find((o) => pat.test(o.trim()));
@@ -238,19 +243,20 @@ function resolveDeterministic(field: FormField, profile: CandidateProfile): stri
     return profile.fixedAnswers['availability'] ?? 'Imediata';
   }
 
-  // Consentimento LGPD / Privacidade / Termos de processamento de dados
+  // Consentimento LGPD / Privacidade / Termos de processamento de dados (checkbox ou select)
   if (
-    field.fieldType === 'checkbox' &&
-    (q.includes('consent') ||
-      q.includes('concordo') ||
-      q.includes('autorizo') ||
-      q.includes('dados pessoais') ||
-      q.includes('personal data') ||
-      q.includes('privacy') ||
-      q.includes('privacidade') ||
-      q.includes('recrutamento'))
+    q.includes('consent') ||
+    q.includes('concordo') ||
+    q.includes('autorizo') ||
+    q.includes('dados pessoais') ||
+    q.includes('personal data') ||
+    q.includes('agree to the terms')
   ) {
-    return 'true';
+    if (field.fieldType === 'checkbox') return 'true';
+    if (field.options?.length) {
+      const acceptOpt = field.options.find((o) => /\b(accept|agree|concordo|aceito|yes|sim)\b/i.test(o));
+      if (acceptOpt) return acceptOpt;
+    }
   }
 
   // Como conheceu a vaga (LinkedIn)
