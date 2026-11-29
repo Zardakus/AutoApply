@@ -160,6 +160,15 @@ function resolveDeterministic(field: FormField, profile: CandidateProfile): stri
   }
   if (q === 'estado' || q === 'state') return profile.state;
   if (q === 'país' || q === 'country') return profile.country;
+  if (
+    q.includes('zip') ||
+    q.includes('postal code') ||
+    q.includes('código postal') ||
+    q.includes('codigo postal') ||
+    /\bcep\b/i.test(q)
+  ) {
+    return profile.fixedAnswers['postalCode'] ?? null;
+  }
 
   // Autorização de trabalho e patrocínio de visto (PRD Seção 5)
   if (
@@ -212,8 +221,11 @@ function resolveDeterministic(field: FormField, profile: CandidateProfile): stri
   if (
     (q.includes('salário') ||
       q.includes('salario') ||
+      q.includes('salarial') ||
       q.includes('salary') ||
       q.includes('pretensão') ||
+      q.includes('pretensao') ||
+      q.includes('expectativa') ||
       q.includes('remuneração') ||
       q.includes('remuneracao') ||
       q.includes('compensation')) &&
@@ -233,7 +245,15 @@ function resolveDeterministic(field: FormField, profile: CandidateProfile): stri
   ) {
     return profile.fixedAnswers['currentCompany'] ?? 'LG Lugar de Gente';
   }
-  if (q.includes('cargo atual') || q.includes('current role') || q.includes('current job title')) {
+  if (
+    q.includes('cargo atual') ||
+    q.includes('current role') ||
+    q.includes('current job title') ||
+    q.includes('your title') ||
+    q.includes('job title') ||
+    q === 'title' ||
+    q === 'cargo'
+  ) {
     return profile.fixedAnswers['currentRole'] ?? 'Desenvolvedor Backend Pleno (.NET / C#)';
   }
   if (
