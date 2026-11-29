@@ -235,8 +235,9 @@ export async function extractModalFields(modal: Locator): Promise<FormField[]> {
         for (const r of radioInputs) {
           let optText = '';
           if (r.id) {
-            const esc = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(r.id) : r.id;
-            const lbl = fs.querySelector(`label[for="${esc}"]`) as HTMLElement | null;
+            const esc = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(r.id) : r.id.replace(/"/g, '\\"');
+            const lbl = (fs.querySelector(`label[for="${esc}"]`) ??
+              document.querySelector(`label[for="${esc}"]`)) as HTMLElement | null;
             if (lbl) {
               optText = (lbl.innerText || lbl.textContent || '').trim();
               optionElements.add(lbl);
@@ -244,17 +245,27 @@ export async function extractModalFields(modal: Locator): Promise<FormField[]> {
           }
           if (!optText) {
             const parentLbl = r.closest('label') as HTMLElement | null;
-            if (parentLbl) {
+            if (parentLbl && parentLbl.querySelectorAll('input[type="radio"]').length === 1) {
               optText = (parentLbl.innerText || parentLbl.textContent || '').trim();
               optionElements.add(parentLbl);
             }
           }
-          if (!optText) {
-            optText = (r.getAttribute('aria-label') ?? '').trim();
+          if (!optText && r.nextElementSibling && !r.nextElementSibling.querySelector('input[type="radio"]')) {
+            const nextEl = r.nextElementSibling as HTMLElement;
+            optText = (nextEl.innerText || nextEl.textContent || '').trim();
+            if (optText) optionElements.add(nextEl);
           }
-          if (!optText && r.parentElement) {
+          if (
+            !optText &&
+            r.parentElement &&
+            r.parentElement !== fs &&
+            r.parentElement.querySelectorAll('input[type="radio"]').length === 1
+          ) {
             optText = (r.parentElement.innerText || r.parentElement.textContent || '').trim();
-            optionElements.add(r.parentElement);
+            if (optText) optionElements.add(r.parentElement);
+          }
+          if (!optText) {
+            optText = (r.getAttribute('aria-label') || r.value || '').trim();
           }
           const cleaned = optText.replace(/\s+/g, ' ').trim();
           if (cleaned) labels.push(cleaned);

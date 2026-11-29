@@ -308,6 +308,18 @@ function resolveDeterministic(field: FormField, profile: CandidateProfile): stri
   ) {
     return matchBooleanOption(field.options, true);
   }
+  if (q.includes('modelo híbrido') || q.includes('hybrid') || q.includes('híbrido')) {
+    return matchBooleanOption(field.options, true);
+  }
+  if (q === 'school' || q === 'instituição de ensino' || q === 'universidade' || q === 'faculdade') {
+    return 'UniAlfa';
+  }
+  if (q === 'degree' || q === 'diploma' || q === 'grau') {
+    return 'Bacharelado';
+  }
+  if (q.includes('major') || q.includes('field of study') || q.includes('área de estudo') || q === 'curso') {
+    return 'Sistemas de Informação';
+  }
   if (
     (q.includes('disponibilidade') || q.includes('availability') || q.includes('when can you start')) &&
     field.fieldType === 'text'
