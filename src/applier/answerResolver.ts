@@ -28,7 +28,17 @@ export async function resolveFieldAnswer(
   // 2. Precedência 2: regras determinísticas em profile.json
   const deterministic = resolveDeterministic(field, profile);
   if (deterministic !== null) {
-    return { value: deterministic, source: 'profile_rule' };
+    // Se o campo possui opções fechadas (select/radio), garante que o valor determinístico existe nas opções
+    if (field.options?.length) {
+      const exactOrCi = field.options.find(
+        (o) => o === deterministic || o.toLowerCase() === deterministic.toLowerCase()
+      );
+      if (exactOrCi) {
+        return { value: exactOrCi, source: 'profile_rule' };
+      }
+    } else {
+      return { value: deterministic, source: 'profile_rule' };
+    }
   }
 
   // 3. Precedência 3: llm_derived restrito a opções fechadas ou formatação de fatos do profile.json
@@ -118,10 +128,18 @@ function resolveDeterministic(field: FormField, profile: CandidateProfile): stri
     return profile.phoneNumber;
   }
 
-  // Links (LinkedIn / GitHub)
-  if (q.includes('linkedin')) return profile.linkedinUrl;
-  if ((q.includes('github') || q.includes('portf') || q.includes('website') || q.includes('site')) && profile.githubUrl) {
-    return profile.githubUrl;
+  // Links (LinkedIn / GitHub) — apenas em campos de texto e sem confundir "on-site" com "site"
+  if (field.fieldType === 'text') {
+    if (q.includes('linkedin')) return profile.linkedinUrl;
+    if (
+      (q.includes('github') ||
+        q.includes('portf') ||
+        q.includes('website') ||
+        /\bsite\s+(pessoal|portf)/i.test(q)) &&
+      profile.githubUrl
+    ) {
+      return profile.githubUrl;
+    }
   }
 
   // Localização / Cidade / Estado
