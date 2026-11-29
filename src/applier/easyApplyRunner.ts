@@ -413,13 +413,26 @@ async function waitForSubmissionConfirmation(page: Page): Promise<boolean> {
   try {
     await page
       .locator(
-        'h2:has-text("Application sent"), h2:has-text("Candidatura enviada"), h3:has-text("Application sent"), h3:has-text("Candidatura enviada"), .artdeco-toast-item:has-text("sent"), .artdeco-toast-item:has-text("enviada"), .artdeco-modal__header:has-text("Candidatura enviada"), .artdeco-modal__header:has-text("Application sent")'
+        [
+          'h2:has-text("Application sent")',
+          'h2:has-text("Candidatura enviada")',
+          'h3:has-text("Application sent")',
+          'h3:has-text("Candidatura enviada")',
+          '.artdeco-toast-item:has-text("sent")',
+          '.artdeco-toast-item:has-text("enviada")',
+          '.artdeco-modal__header:has-text("Candidatura enviada")',
+          '.artdeco-modal__header:has-text("Application sent")',
+          ':text-matches("Sua candidatura .* foi enviada", "i")',
+          ':text-matches("Your application was sent", "i")',
+          ':text-matches("Candidaturas enviadas.*Minhas vagas", "i")',
+        ].join(', ')
       )
       .first()
       .waitFor({ state: 'visible', timeout: 10_000 });
     return true;
   } catch {
-    return false;
+    const state = await detectJobPageState(page).catch(() => 'open');
+    return state === 'already_applied';
   }
 }
 
