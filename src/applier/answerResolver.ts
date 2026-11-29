@@ -238,6 +238,21 @@ function resolveDeterministic(field: FormField, profile: CandidateProfile): stri
     return profile.fixedAnswers['availability'] ?? 'Imediata';
   }
 
+  // Consentimento LGPD / Privacidade / Termos de processamento de dados
+  if (
+    field.fieldType === 'checkbox' &&
+    (q.includes('consent') ||
+      q.includes('concordo') ||
+      q.includes('autorizo') ||
+      q.includes('dados pessoais') ||
+      q.includes('personal data') ||
+      q.includes('privacy') ||
+      q.includes('privacidade') ||
+      q.includes('recrutamento'))
+  ) {
+    return 'true';
+  }
+
   // Como conheceu a vaga (LinkedIn)
   if (
     q.includes('how did you hear') ||

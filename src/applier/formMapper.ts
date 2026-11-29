@@ -295,33 +295,86 @@ export async function extractModalFields(modal: Locator): Promise<FormField[]> {
     });
   }
 
-  // 4. Checkboxes avulsos de consentimento/termos (ignorando o "Follow company" final)
-  const checkboxes = modal.locator('input[type="checkbox"]');
+  // 4. Checkboxes avulsos de consentimento/termos (input[type="checkbox"] ou [role="checkbox"], ignorando "Follow company")
+  const checkboxes = modal.locator('input[type="checkbox"], [role="checkbox"]');
   const cbCount = await checkboxes.count();
   for (let i = 0; i < cbCount; i++) {
     const loc = checkboxes.nth(i);
-    const id = (await loc.getAttribute('id')) ?? '';
-    if (id.includes('follow-company')) continue;
+    const cbInfo = await loc
+      .evaluate((el) => {
+        const htmlEl = el as HTMLElement;
+        const inputEl = el as HTMLInputElement;
+        const id = el.id || '';
+        if (id.includes('follow-company')) return null;
 
-    const isVisible = await loc.isVisible().catch(() => false);
-    if (!isVisible) continue;
+        let labelEl: HTMLElement | null = null;
+        if (id) {
+          const esc = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(id) : id.replace(/"/g, '\\"');
+          labelEl = document.querySelector(`label[for="${esc}"]`) as HTMLElement | null;
+        }
+        if (!labelEl) {
+          labelEl = el.closest('label') as HTMLElement | null;
+        }
 
-    const info = await inspectInputDom(loc).catch(() => ({
-      rawLabel: '',
-      isRequiredAttr: false,
-      tagName: 'input',
-      rawType: 'checkbox',
-      isNumericInputMode: false,
-    }));
+        const targetForVisibility = labelEl ?? htmlEl.parentElement ?? htmlEl;
+        const rect = targetForVisibility.getBoundingClientRect();
+        if (rect.width === 0 && rect.height === 0) return null;
 
-    const label = cleanLinkedInLabel(info.rawLabel) || 'Caixa de confirmação';
-    const isChecked = await loc.isChecked().catch(() => false);
+        let rawLabel = (labelEl?.innerText || labelEl?.textContent || el.getAttribute('aria-label') || '').trim();
+        if (!rawLabel && htmlEl.parentElement) {
+          rawLabel = (htmlEl.parentElement.innerText || htmlEl.parentElement.textContent || '').trim();
+        }
+
+        // Verifica se há um título/legend de grupo acima (ex.: "Please provide your consent...*")
+        let groupHeader = '';
+        const fs = el.closest('fieldset');
+        if (fs) {
+          const leg = fs.querySelector('legend');
+          groupHeader = (leg?.innerText || leg?.textContent || '').trim();
+        }
+        if (!groupHeader) {
+          let curr: HTMLElement | null = htmlEl.parentElement;
+          for (let d = 0; d < 4 && curr; d++) {
+            if (curr.tagName === 'DIALOG' || curr.getAttribute('role') === 'dialog') break;
+            const p = curr.querySelector('p, legend');
+            const pText = (p ? (p as HTMLElement).innerText || p.textContent || '' : '').trim();
+            if (pText && !p?.contains(el)) {
+              groupHeader = pText;
+              break;
+            }
+            curr = curr.parentElement;
+          }
+        }
+
+        const isChecked =
+          el.getAttribute('aria-checked') === 'true' ||
+          (el.tagName.toLowerCase() === 'input' && Boolean(inputEl.checked));
+
+        const isRequired =
+          el.hasAttribute('required') ||
+          el.getAttribute('aria-required') === 'true' ||
+          /\b(required|obrigatório)\b|\*/i.test(rawLabel) ||
+          /\b(required|obrigatório)\b|\*/i.test(groupHeader);
+
+        return {
+          rawLabel: groupHeader && !rawLabel.includes(groupHeader) ? `${groupHeader} - ${rawLabel}` : rawLabel,
+          isChecked,
+          isRequired,
+        };
+      })
+      .catch(() => null);
+
+    if (!cbInfo) continue;
+
+    // Remove tags HTML literais caso a empresa tenha colado HTML cru no texto da opção (ex.: CI&T "<div><span>Concordo...")
+    const strippedLabel = cbInfo.rawLabel.replace(/<[^>]+>/g, ' ').replace(/&[a-z]+;/gi, ' ');
+    const label = cleanLinkedInLabel(strippedLabel) || 'Caixa de confirmação';
 
     fields.push({
       label,
       fieldType: 'checkbox',
-      isRequired: info.isRequiredAttr,
-      currentValue: isChecked ? 'true' : null,
+      isRequired: cbInfo.isRequired,
+      currentValue: cbInfo.isChecked ? 'true' : null,
       options: ['true', 'false'],
       locator: loc,
     });

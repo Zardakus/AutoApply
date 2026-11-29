@@ -44,7 +44,7 @@ const MODAL_SELECTOR = [
 const MODAL_LOAD_ERROR = /erro ao carregar esta candidatura|error (loading|occurred while loading) this application/i;
 const EMAIL_NOT_CONFIRMED = /confirmar seu e-mail|confirm your email/i;
 const SDUI_VALIDATION_ERROR =
-  /curr[íi]culo obrigat[óo]rio|resume is required|campo obrigat[óo]rio|this field is required|insira um(a)? .*v[áa]lid|enter a valid|please enter|selecione uma op[çc][ãa]o|please make a selection/i;
+  /curr[íi]culo obrigat[óo]rio|resume is required|(este )?campo ([ée] )?obrigat[óo]rio|this field is required|insira um(a)? .*v[áa]lid|enter a valid|please enter|selecione uma op[çc][ãa]o|please make a selection/i;
 
 export async function runEasyApplyForJob(
   context: BrowserContext,
@@ -373,7 +373,19 @@ async function applyValueToField(field: FormField, value: string, page: Page): P
   }
   if (field.fieldType === 'checkbox') {
     if (value === 'true' || /^(yes|sim)$/i.test(value)) {
-      await field.locator.click();
+      await field.locator
+        .check({ force: true })
+        .catch(async () => {
+          const id = await field.locator.getAttribute('id').catch(() => null);
+          if (id) {
+            const lbl = page.locator(`label[for="${id}"]`).first();
+            if (await lbl.isVisible().catch(() => false)) {
+              await lbl.click();
+              return;
+            }
+          }
+          await field.locator.click({ force: true });
+        });
     }
     return;
   }
