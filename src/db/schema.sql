@@ -34,6 +34,11 @@ CREATE TABLE IF NOT EXISTS jobs (
   missing_skills_json TEXT,
   screenshot_path TEXT,
   last_error TEXT,
+  follow_up_status TEXT DEFAULT 'watching' CHECK (
+    follow_up_status IN ('watching', 'email_received', 'interview', 'offer', 'rejected', 'archived')
+  ),
+  follow_up_notes TEXT,
+  follow_up_updated_at TEXT,
   discovered_run_id INTEGER REFERENCES runs(id),
   applied_run_id INTEGER REFERENCES runs(id),
   discovered_at TEXT NOT NULL DEFAULT (datetime('now')),

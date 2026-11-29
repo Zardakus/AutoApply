@@ -22,6 +22,50 @@ export type JobStatus =
 
 export type AnswerSource = 'prefilled' | 'profile_rule' | 'llm_derived' | 'unmapped';
 
+export type FollowUpStatus =
+  | 'watching'
+  | 'email_received'
+  | 'interview'
+  | 'offer'
+  | 'rejected'
+  | 'archived';
+
+export interface ApplicationAnswerRecord {
+  id: number;
+  job_id: number;
+  question_label: string;
+  field_type: string;
+  is_required: number;
+  options_json: string | null;
+  answer_value: string | null;
+  source: AnswerSource;
+  created_at: string;
+}
+
+export interface DashboardJobRecord {
+  id: number;
+  linkedin_job_id: string;
+  title: string;
+  company: string;
+  location: string | null;
+  url: string;
+  description: string;
+  status: JobStatus;
+  match_score: number | null;
+  match_reason: string | null;
+  matched_skills_json: string | null;
+  missing_skills_json: string | null;
+  screenshot_path: string | null;
+  last_error: string | null;
+  discovered_at: string;
+  applied_at: string | null;
+  updated_at: string;
+  follow_up_status: FollowUpStatus;
+  follow_up_notes: string | null;
+  follow_up_updated_at: string | null;
+  answers: ApplicationAnswerRecord[];
+}
+
 export interface JobRecord {
   id: number;
   linkedin_job_id: string;
@@ -180,10 +224,77 @@ export class JobRepository {
              applied_at = datetime('now'),
              applied_run_id = ?,
              screenshot_path = ?,
+             follow_up_status = COALESCE(follow_up_status, 'watching'),
              last_error = NULL
          WHERE id = ?`
       )
       .run(runId, screenshotPath, jobId);
+  }
+
+  listDashboardJobs(): DashboardJobRecord[] {
+    const jobs = this.db
+      .prepare(
+        `SELECT
+           id,
+           linkedin_job_id,
+           title,
+           company,
+           location,
+           url,
+           description,
+           status,
+           match_score,
+           match_reason,
+           matched_skills_json,
+           missing_skills_json,
+           screenshot_path,
+           last_error,
+           discovered_at,
+           applied_at,
+           updated_at,
+           COALESCE(follow_up_status, 'watching') AS follow_up_status,
+           follow_up_notes,
+           follow_up_updated_at
+         FROM jobs
+         ORDER BY COALESCE(applied_at, discovered_at) DESC, id DESC`
+      )
+      .all() as Omit<DashboardJobRecord, 'answers'>[];
+
+    const allAnswers = this.db
+      .prepare(
+        `SELECT id, job_id, question_label, field_type, is_required, options_json, answer_value, source, created_at
+         FROM application_answers
+         ORDER BY id ASC`
+      )
+      .all() as ApplicationAnswerRecord[];
+
+    const answersByJob = new Map<number, ApplicationAnswerRecord[]>();
+    for (const ans of allAnswers) {
+      const list = answersByJob.get(ans.job_id) ?? [];
+      list.push(ans);
+      answersByJob.set(ans.job_id, list);
+    }
+
+    return jobs.map((job) => ({
+      ...job,
+      answers: answersByJob.get(job.id) ?? []
+    }));
+  }
+
+  updateFollowUp(
+    jobId: number,
+    followUpStatus: FollowUpStatus,
+    followUpNotes: string | null
+  ): void {
+    this.db
+      .prepare(
+        `UPDATE jobs
+         SET follow_up_status = ?,
+             follow_up_notes = ?,
+             follow_up_updated_at = datetime('now')
+         WHERE id = ?`
+      )
+      .run(followUpStatus, followUpNotes, jobId);
   }
 
   markJobOutcome(
