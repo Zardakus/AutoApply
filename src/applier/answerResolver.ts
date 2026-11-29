@@ -243,6 +243,23 @@ function resolveDeterministic(field: FormField, profile: CandidateProfile): stri
     }
   }
 
+  // Taxa horária / Hourly rate (em USD)
+  if (q.includes('hourly rate') || q.includes('rate per hour') || q.includes('valor hora')) {
+    return profile.fixedAnswers['hourlyRateUSD'] ?? '50';
+  }
+
+  // Confirmações diretas em texto ("Are you ok with...", "Are you okay with...", "Shortlisted candidates will be contacted via email...")
+  if (
+    q.startsWith('are you ok with') ||
+    q.startsWith('are you okay with') ||
+    q.includes('shortlisted candidates will be contacted via email')
+  ) {
+    if (field.options?.length) {
+      return matchBooleanOption(field.options, true);
+    }
+    return 'Yes';
+  }
+
   // Pretensão salarial / remuneração numérica
   if (
     (q.includes('salário') ||

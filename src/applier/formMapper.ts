@@ -250,22 +250,20 @@ export async function extractModalFields(modal: Locator): Promise<FormField[]> {
               optionElements.add(parentLbl);
             }
           }
-          if (!optText && r.nextElementSibling && !r.nextElementSibling.querySelector('input[type="radio"]')) {
-            const nextEl = r.nextElementSibling as HTMLElement;
-            optText = (nextEl.innerText || nextEl.textContent || '').trim();
-            if (optText) optionElements.add(nextEl);
-          }
-          if (
-            !optText &&
-            r.parentElement &&
-            r.parentElement !== fs &&
-            r.parentElement.querySelectorAll('input[type="radio"]').length === 1
-          ) {
-            optText = (r.parentElement.innerText || r.parentElement.textContent || '').trim();
-            if (optText) optionElements.add(r.parentElement);
-          }
           if (!optText) {
-            optText = (r.getAttribute('aria-label') || r.value || '').trim();
+            let anc: HTMLElement | null = r.parentElement;
+            while (anc && anc !== fs && anc.querySelectorAll('input[type="radio"]').length === 1) {
+              const txt = (anc.innerText || anc.textContent || '').replace(/\s+/g, ' ').trim();
+              if (txt) {
+                optText = txt;
+                optionElements.add(anc);
+                break;
+              }
+              anc = anc.parentElement;
+            }
+          }
+          if (!optText && r.value && r.value.toLowerCase() !== 'on') {
+            optText = r.value.trim();
           }
           const cleaned = optText.replace(/\s+/g, ' ').trim();
           if (cleaned) labels.push(cleaned);
