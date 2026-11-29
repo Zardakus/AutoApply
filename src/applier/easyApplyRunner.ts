@@ -366,9 +366,22 @@ async function applyValueToField(field: FormField, value: string, page: Page): P
     const exactLabel = field.locator.locator(`label:text-is("${escaped}")`).first();
     if (await exactLabel.isVisible().catch(() => false)) {
       await exactLabel.click();
-    } else {
-      await field.locator.locator(`label:has-text("${escaped}")`).first().click();
+      return;
     }
+    const exactText = field.locator.getByText(value, { exact: true }).first();
+    if (await exactText.isVisible().catch(() => false)) {
+      await exactText.click();
+      return;
+    }
+    if (field.options?.length) {
+      const idx = field.options.findIndex((o) => o.toLowerCase() === value.toLowerCase());
+      if (idx >= 0) {
+        const radioInput = field.locator.locator('input[type="radio"]').nth(idx);
+        await radioInput.click({ force: true });
+        return;
+      }
+    }
+    await field.locator.locator(`label:has-text("${escaped}"), span:has-text("${escaped}"), p:has-text("${escaped}")`).first().click();
     return;
   }
   if (field.fieldType === 'checkbox') {

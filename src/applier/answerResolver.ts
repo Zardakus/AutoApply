@@ -133,6 +133,15 @@ function resolveDeterministic(field: FormField, profile: CandidateProfile): stri
     return profile.phoneNumber;
   }
 
+  // Tipo de telefone (ex.: "Type*" com opções Mobile / Home / Work)
+  if (
+    (q === 'type' || q === 'tipo' || q.includes('phone type') || q.includes('tipo de telefone')) &&
+    field.options?.length
+  ) {
+    const mobileOpt = field.options.find((o) => /^(mobile|celular|cell)$/i.test(o.trim()));
+    if (mobileOpt) return mobileOpt;
+  }
+
   // Links (LinkedIn / GitHub) — apenas em campos de texto e sem confundir "on-site" com "site"
   if (field.fieldType === 'text') {
     if (q.includes('linkedin')) return profile.linkedinUrl;
@@ -147,19 +156,28 @@ function resolveDeterministic(field: FormField, profile: CandidateProfile): stri
     }
   }
 
-  // Localização / Cidade / Estado
+  // Localização / Cidade / Estado / Endereço / País / CEP
   if (
     q.includes('cidade') ||
     q.includes('city') ||
     q.includes('location') ||
     q.includes('localização') ||
     q.includes('localizacao') ||
-    q.includes('onde você mora')
+    q.includes('onde você mora') ||
+    q === 'street address' ||
+    q === 'address' ||
+    q === 'endereço'
   ) {
     return `${profile.city}, ${profile.state}, ${profile.country}`;
   }
   if (q === 'estado' || q === 'state') return profile.state;
-  if (q === 'país' || q === 'country') return profile.country;
+  if (q === 'país' || q === 'pais' || q === 'country') {
+    if (field.options?.length) {
+      const brOpt = field.options.find((o) => /^(brasil|brazil)$/i.test(o.trim()));
+      if (brOpt) return brOpt;
+    }
+    return profile.country;
+  }
   if (
     q.includes('zip') ||
     q.includes('postal code') ||
@@ -215,6 +233,14 @@ function resolveDeterministic(field: FormField, profile: CandidateProfile): stri
     if (q.includes('total') || q.includes('software') || q.includes('desenvolvimento') || q.includes('development')) {
       return String(profile.totalExperienceYears);
     }
+    // Se for pergunta direta do LinkedIn "Há quantos anos você já usa [Tecnologia X] no trabalho?" e a skill não está no perfil, responde 0
+    if (
+      q.includes('há quantos anos você já usa') ||
+      q.includes('how many years of work experience do you have with') ||
+      q.includes('quantos anos de experiência você tem com')
+    ) {
+      return '0';
+    }
   }
 
   // Pretensão salarial / remuneração numérica
@@ -235,8 +261,10 @@ function resolveDeterministic(field: FormField, profile: CandidateProfile): stri
     return String(profile.compensation.monthlyBRL);
   }
 
-  // Empresa atual / Cargo atual / Disponibilidade
+  // Empresa atual / Cargo atual / Datas de experiência / Disponibilidade
   if (
+    q === 'company' ||
+    q === 'empresa' ||
     q.includes('company where you work') ||
     q.includes('empresa em que você trabalha') ||
     q.includes('empresa atual') ||
@@ -255,6 +283,30 @@ function resolveDeterministic(field: FormField, profile: CandidateProfile): stri
     q === 'cargo'
   ) {
     return profile.fixedAnswers['currentRole'] ?? 'Desenvolvedor Backend Pleno (.NET / C#)';
+  }
+  if (
+    q === 'i currently work here' ||
+    q.includes('currently work here') ||
+    q.includes('trabalho atualmente neste cargo')
+  ) {
+    return 'true';
+  }
+  if ((q === 'from' || q === 'de' || q === 'início') && field.fieldType === 'select' && field.options?.length) {
+    if (field.options.includes('2022')) return '2022';
+    return field.options[0] ?? null;
+  }
+  if ((q === 'to' || q === 'até' || q === 'fim') && field.fieldType === 'select' && field.options?.length) {
+    if (field.options.includes('2026')) return '2026';
+    return field.options[0] ?? null;
+  }
+  if (
+    q.includes('claude code') ||
+    q.includes('github copilot') ||
+    q.includes('cursor') ||
+    q.includes('ferramentas de ia') ||
+    q.includes('ai tools')
+  ) {
+    return matchBooleanOption(field.options, true);
   }
   if (
     (q.includes('disponibilidade') || q.includes('availability') || q.includes('when can you start')) &&

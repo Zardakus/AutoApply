@@ -197,13 +197,15 @@ export async function extractModalFields(modal: Locator): Promise<FormField[]> {
           o &&
           !o.toLowerCase().includes('select an option') &&
           !o.toLowerCase().includes('selecione uma opção') &&
-          !o.toLowerCase().startsWith('selecione')
+          !o.toLowerCase().startsWith('selecione') &&
+          !/^(m[êe]s|ano|month|year)$/i.test(o)
       );
     const rawVal = ((await loc.inputValue().catch(() => '')) || '').trim();
     const isPlaceholderVal =
       !rawVal ||
       rawVal.toLowerCase().includes('select an option') ||
-      rawVal.toLowerCase().includes('selecione');
+      rawVal.toLowerCase().includes('selecione') ||
+      /^(m[êe]s|ano|month|year)$/i.test(rawVal);
     const currentValue = isPlaceholderVal ? null : rawVal;
 
     fields.push({
@@ -225,6 +227,41 @@ export async function extractModalFields(modal: Locator): Promise<FormField[]> {
 
     const fsInfo = await fsLoc
       .evaluate((fs) => {
+        const radioInputs = Array.from(fs.querySelectorAll('input[type="radio"]')) as HTMLInputElement[];
+
+        // Extrai o texto de cada opção de rádio (suporta <label for>, <label> pai e estrutura SDUI com <span>/<p> irmão)
+        const labels: string[] = [];
+        const optionElements = new Set<Element>();
+        for (const r of radioInputs) {
+          let optText = '';
+          if (r.id) {
+            const esc = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(r.id) : r.id;
+            const lbl = fs.querySelector(`label[for="${esc}"]`) as HTMLElement | null;
+            if (lbl) {
+              optText = (lbl.innerText || lbl.textContent || '').trim();
+              optionElements.add(lbl);
+            }
+          }
+          if (!optText) {
+            const parentLbl = r.closest('label') as HTMLElement | null;
+            if (parentLbl) {
+              optText = (parentLbl.innerText || parentLbl.textContent || '').trim();
+              optionElements.add(parentLbl);
+            }
+          }
+          if (!optText) {
+            optText = (r.getAttribute('aria-label') ?? '').trim();
+          }
+          if (!optText && r.parentElement) {
+            optText = (r.parentElement.innerText || r.parentElement.textContent || '').trim();
+            optionElements.add(r.parentElement);
+          }
+          const cleaned = optText.replace(/\s+/g, ' ').trim();
+          if (cleaned) labels.push(cleaned);
+        }
+
+        const optionSetLower = new Set(labels.map((l) => l.toLowerCase()));
+
         const legend = fs.querySelector('legend');
         let rawLegend = (legend?.innerText || legend?.textContent || '').trim();
         if (!rawLegend) {
@@ -240,30 +277,52 @@ export async function extractModalFields(modal: Locator): Promise<FormField[]> {
               .trim();
           }
         }
+        // Procura texto de pergunta dentro do fieldset que não seja uma das opções de rádio
         if (!rawLegend) {
-          const firstTextEl = fs.querySelector('p, span');
-          if (firstTextEl && !firstTextEl.closest('label')) {
-            rawLegend = ((firstTextEl as HTMLElement).innerText || firstTextEl.textContent || '').trim();
+          const candidates = Array.from(fs.querySelectorAll('legend, p, span, label'));
+          for (const c of candidates) {
+            if (c.querySelector('input[type="radio"]')) continue;
+            if (optionElements.has(c)) continue;
+            const text = ((c as HTMLElement).innerText || c.textContent || '').replace(/\s+/g, ' ').trim();
+            if (text && text.length >= 4 && !optionSetLower.has(text.toLowerCase())) {
+              rawLegend = text;
+              break;
+            }
           }
         }
-
-        const labels = Array.from(fs.querySelectorAll('label')).map((l) =>
-          ((l as HTMLElement).innerText || l.textContent || '').replace(/\s+/g, ' ').trim()
-        );
+        // Na interface SDUI, o enunciado da pergunta pode estar no container pai imediatamente acima do <fieldset>
+        if (!rawLegend) {
+          let curr: HTMLElement | null = fs.parentElement;
+          for (let d = 0; d < 3 && curr; d++) {
+            if (curr.tagName === 'DIALOG' || curr.getAttribute('role') === 'dialog') break;
+            const candidates = Array.from(curr.querySelectorAll('legend, p, span, label'));
+            for (const c of candidates) {
+              if (c.contains(fs) || fs.contains(c)) continue;
+              const text = ((c as HTMLElement).innerText || c.textContent || '').replace(/\s+/g, ' ').trim();
+              if (
+                text &&
+                text.length >= 6 &&
+                text.length <= 260 &&
+                !optionSetLower.has(text.toLowerCase()) &&
+                !/^\d+\s*\/\s*\d+$/.test(text) &&
+                !/^(additional questions|perguntas adicionais)$/i.test(text)
+              ) {
+                rawLegend = text;
+                break;
+              }
+            }
+            if (rawLegend) break;
+            curr = curr.parentElement;
+          }
+        }
 
         const checked = fs.querySelector('input[type="radio"]:checked') as HTMLInputElement | null;
         let checkedText: string | null = null;
         if (checked) {
-          if (checked.id) {
-            const esc = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(checked.id) : checked.id;
-            const lbl = fs.querySelector(`label[for="${esc}"]`) as HTMLElement | null;
-            checkedText = (lbl?.innerText || lbl?.textContent || '').trim() || null;
-          }
-          if (!checkedText) {
-            const parentLbl = checked.closest('label') as HTMLElement | null;
-            checkedText = (parentLbl?.innerText || parentLbl?.textContent || '').trim() || null;
-          }
-          if (!checkedText) {
+          const idx = radioInputs.indexOf(checked);
+          if (idx >= 0 && labels[idx]) {
+            checkedText = labels[idx];
+          } else {
             checkedText = checked.value || '__checked__';
           }
         }
