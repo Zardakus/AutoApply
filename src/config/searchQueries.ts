@@ -3,24 +3,59 @@ export interface SearchQueryConfig {
   keywords: string;
   location: string;
   remoteOnly?: boolean;
-  /** Filtro de tempo do LinkedIn em segundos (ex: r86400 = 24h, r604800 = 7 dias) */
+  /** Filtro de tempo do LinkedIn em segundos (ex: r86400 = 24h, r604800 = 7 dias, r2592000 = 30 dias) */
   timePostedSeconds?: number;
 }
 
 export const SEARCH_QUERIES: SearchQueryConfig[] = [
   {
-    name: 'dotnet-backend-remoto',
-    keywords: '".NET" OR "C#" Backend',
+    name: 'desenvolvedor-dotnet-remoto-7d',
+    keywords: 'Desenvolvedor .NET C#',
     location: 'Brasil',
     remoteOnly: true,
     timePostedSeconds: 604800,
   },
   {
-    name: 'dotnet-software-engineer-remoto',
-    keywords: '"C#" OR ".NET" "Software Engineer" OR "Engenheiro de Software" OR "Desenvolvedor"',
+    name: 'dotnet-backend-remoto-7d',
+    keywords: '".NET" Backend',
     location: 'Brasil',
     remoteOnly: true,
     timePostedSeconds: 604800,
+  },
+  {
+    name: 'csharp-developer-remoto-7d',
+    keywords: '"C#" Developer',
+    location: 'Brasil',
+    remoteOnly: true,
+    timePostedSeconds: 604800,
+  },
+  {
+    name: 'engenheiro-software-dotnet-remoto-30d',
+    keywords: 'Engenheiro de Software .NET C#',
+    location: 'Brasil',
+    remoteOnly: true,
+    timePostedSeconds: 2592000,
+  },
+  {
+    name: 'aspnet-core-remoto-30d',
+    keywords: '"ASP.NET" OR ".NET Core" OR ".NET 8"',
+    location: 'Brasil',
+    remoteOnly: true,
+    timePostedSeconds: 2592000,
+  },
+  {
+    name: 'fullstack-dotnet-blazor-angular-remoto-30d',
+    keywords: '.NET Blazor OR Angular',
+    location: 'Brasil',
+    remoteOnly: true,
+    timePostedSeconds: 2592000,
+  },
+  {
+    name: 'dotnet-goiania-hibrido-presencial-30d',
+    keywords: '.NET OR C# Desenvolvedor',
+    location: 'Goiânia, Goiás, Brasil',
+    remoteOnly: false,
+    timePostedSeconds: 2592000,
   },
 ];
 
