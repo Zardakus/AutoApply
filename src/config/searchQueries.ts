@@ -57,6 +57,27 @@ export const SEARCH_QUERIES: SearchQueryConfig[] = [
     remoteOnly: false,
     timePostedSeconds: 2592000,
   },
+  {
+    name: 'dotnet-junior-mid-senior-english-remote-7d',
+    keywords: '".NET Developer" OR "C# Developer" OR ".NET Software Engineer"',
+    location: 'Brasil',
+    remoteOnly: true,
+    timePostedSeconds: 604800,
+  },
+  {
+    name: 'dotnet-latam-remote-30d',
+    keywords: '(".NET" OR "C#") AND ("LATAM" OR "USD" OR "International" OR "English")',
+    location: 'Brasil',
+    remoteOnly: true,
+    timePostedSeconds: 2592000,
+  },
+  {
+    name: 'dotnet-junior-home-office-30d',
+    keywords: '"Junior .NET" OR "Desenvolvedor .NET Júnior" OR "C# Junior"',
+    location: 'Brasil',
+    remoteOnly: true,
+    timePostedSeconds: 2592000,
+  },
 ];
 
 export function buildLinkedInSearchUrl(query: SearchQueryConfig, pageIndex = 0): string {

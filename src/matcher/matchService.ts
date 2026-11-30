@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { CandidateProfile } from '../config/profile.js';
+import type { CandidateProfile, JobLanguage } from '../config/profile.js';
 import { callGeminiJson } from './llmClient.js';
 import { buildMatchPrompt } from './prompt.js';
 
@@ -47,6 +47,26 @@ function hasForeignCurrencySalary(text: string): boolean {
   return false;
 }
 
+export function detectJobLanguage(job: Pick<JobInput, 'title' | 'description'>): JobLanguage {
+  const fullText = `${job.title}\n${job.description}`;
+  const enMatches =
+    fullText.match(
+      /\b(we are|looking for|requirements|responsibilities|experience with|about the role|qualifications|join our|must have|nice to have|our team|overview of the role|you will|what you'll do|skills)\b/gi
+    )?.length ?? 0;
+  const ptMatches =
+    fullText.match(
+      /\b(requisitos|responsabilidades|experi[eê]ncia|contrata[çc][aã]o|benef[ií]cios|desej[aá]vel|sobre a vaga|atuar com|nosso time|conhecimento em|atividades)\b/gi
+    )?.length ?? 0;
+
+  if (enMatches >= 2 && enMatches > ptMatches) {
+    return 'en';
+  }
+  if (ptMatches === 0 && /\b(developer|engineer|remote|senior|junior|full[-\s]?stack)\b/i.test(job.title) && !/[ãõçáéíóúâêô]/i.test(fullText)) {
+    return 'en';
+  }
+  return 'pt';
+}
+
 function isOutsideBrazilJob(job: JobInput): boolean {
   const loc = (job.location ?? '').trim();
   if (
@@ -67,16 +87,7 @@ function isOutsideBrazilJob(job: JobInput): boolean {
     return true;
   }
 
-  const enMatches =
-    fullText.match(
-      /\b(we are|looking for|requirements|responsibilities|experience with|about the role|qualifications|join our|must have|nice to have|our team|overview of the role)\b/gi
-    )?.length ?? 0;
-  const ptMatches =
-    fullText.match(
-      /\b(requisitos|responsabilidades|experi[eê]ncia|contrata[çc][aã]o|benef[ií]cios|desej[aá]vel|sobre a vaga|atuar com|nosso time)\b/gi
-    )?.length ?? 0;
-
-  return enMatches >= 3 && enMatches > ptMatches;
+  return detectJobLanguage(job) === 'en';
 }
 
 function isHomeOfficeJob(job: JobInput): boolean {

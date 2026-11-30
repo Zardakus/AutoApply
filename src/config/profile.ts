@@ -32,7 +32,28 @@ export const ProfileSchema = z.object({
 export type CandidateProfile = z.infer<typeof ProfileSchema>;
 
 export const RESUME_PATH = path.resolve(process.cwd(), 'data', 'resume.pdf');
+export const RESUME_PT_PATH = path.resolve(process.cwd(), 'data', 'resume-pt.pdf');
+export const RESUME_EN_PATH = path.resolve(process.cwd(), 'data', 'resume-en.pdf');
+export const COVER_LETTER_PT_PATH = path.resolve(process.cwd(), 'data', 'cover-letter-pt.pdf');
+export const COVER_LETTER_EN_PATH = path.resolve(process.cwd(), 'data', 'cover-letter-en.pdf');
 export const PROFILE_JSON_PATH = path.resolve(process.cwd(), 'data', 'profile.json');
+
+export type JobLanguage = 'pt' | 'en';
+
+export function getResumePath(lang: JobLanguage): string {
+  if (lang === 'en' && fs.existsSync(RESUME_EN_PATH)) {
+    return RESUME_EN_PATH;
+  }
+  if (fs.existsSync(RESUME_PT_PATH)) {
+    return RESUME_PT_PATH;
+  }
+  return RESUME_PATH;
+}
+
+export function getCoverLetterPath(lang: JobLanguage): string | null {
+  const candidate = lang === 'en' ? COVER_LETTER_EN_PATH : COVER_LETTER_PT_PATH;
+  return fs.existsSync(candidate) ? candidate : null;
+}
 
 export function loadProfile(): CandidateProfile {
   if (!fs.existsSync(PROFILE_JSON_PATH)) {

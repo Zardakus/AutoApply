@@ -421,5 +421,32 @@ function resolveDeterministic(field: FormField, profile: CandidateProfile): stri
     }
   }
 
+  // Perguntas abertas / Dissertativas (textarea ou resumo/carta/apresentação) em PT e EN
+  const defaultSummaryPt =
+    profile.fixedAnswers['summaryPt'] ??
+    'Engenheiro de Software com 5 anos de experiência em desenvolvimento Backend e Full-Stack com C#, .NET, ASP.NET Core, REST APIs, SQL Server, PostgreSQL, Redis, RabbitMQ, Docker e Clean Architecture.';
+  const defaultSummaryEn =
+    profile.fixedAnswers['summaryEn'] ??
+    'Software Engineer with 5 years of experience in Backend and Full-Stack development using C#, .NET, ASP.NET Core, REST APIs, SQL Server, PostgreSQL, Redis, RabbitMQ, Docker, and Clean Architecture.';
+
+  const isOpenQuestionEn =
+    /\b(summary|about yourself|your experience|why do you want|why are you|cover letter|additional information|tell us about|note to hiring|anything else|describe your)\b/i.test(
+      q
+    );
+  const isOpenQuestionPt =
+    /\b(resumo|sobre voc[eê]|sua experi[eê]ncia|por que|motiva[çc][aã]o|apresenta[çc][aã]o|carta de apresenta[çc][aã]o|conte-nos|observa[çc][oõ]es|mensagem|fale sobre|descreva sua)\b/i.test(
+      q
+    );
+
+  if (isOpenQuestionEn) return defaultSummaryEn;
+  if (isOpenQuestionPt) return defaultSummaryPt;
+
+  if (field.fieldType === 'textarea') {
+    const looksEnglish =
+      /\b(what|why|how|describe|tell|please|experience|role|team|work|project)\b/i.test(q) &&
+      !/[ãõçáéíóúâêô]/i.test(q);
+    return looksEnglish ? defaultSummaryEn : defaultSummaryPt;
+  }
+
   return null;
 }

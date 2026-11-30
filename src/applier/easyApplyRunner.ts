@@ -4,8 +4,14 @@ import type { BrowserContext, Locator, Page } from 'playwright';
 import { assertHealthySession } from '../browser/session.js';
 import { detectJobPageState } from '../browser/jobState.js';
 import { humanType, pauseBetweenFields, randomInt, sleep } from '../browser/humanize.js';
-import { RESUME_PATH, type CandidateProfile } from '../config/profile.js';
+import {
+  getCoverLetterPath,
+  getResumePath,
+  type CandidateProfile,
+  type JobLanguage,
+} from '../config/profile.js';
 import type { JobRecord, JobRepository } from '../db/jobRepository.js';
+import { detectJobLanguage } from '../matcher/matchService.js';
 import { resolveFieldAnswer } from './answerResolver.js';
 import { extractModalFields, type FormField } from './formMapper.js';
 
@@ -119,11 +125,12 @@ export async function runEasyApplyForJob(
   try {
     let sameStepCount = 0;
     let resumeHandled = false;
+    const jobLang = detectJobLanguage(job);
 
     // Na interface SDUI, o LinkedIn coloca ~1 pergunta por página (chegando a 12-15 páginas por vaga).
     for (let step = 0; step < 25; step++) {
       if (!resumeHandled) {
-        resumeHandled = await handleResumeIfNeeded(modal, page, false);
+        resumeHandled = await handleResumeIfNeeded(modal, page, jobLang, false);
       }
 
       const fields = await extractModalFields(modal);
@@ -154,7 +161,7 @@ export async function runEasyApplyForJob(
         }
 
         if (resolved.source !== 'prefilled' && resolved.value) {
-          await applyValueToField(field, resolved.value, page);
+          await applyValueToField(field, resolved.value, page, profile);
           await pauseBetweenFields();
         }
       }
@@ -226,7 +233,7 @@ export async function runEasyApplyForJob(
       if (validationError) {
         if (/curr[íi]culo|resume/i.test(validationError) && sameStepCount === 0) {
           sameStepCount++;
-          resumeHandled = await handleResumeIfNeeded(modal, page, true);
+          resumeHandled = await handleResumeIfNeeded(modal, page, jobLang, true);
           continue;
         }
 
@@ -296,10 +303,15 @@ async function detectModalValidationError(modal: Locator): Promise<string | null
 }
 
 /**
- * Trata a etapa de currículo apenas quando o passo atual do modal é de currículo.
- * Retorna `true` quando um currículo já está selecionado ou foi enviado com sucesso.
+ * Trata a etapa de currículo (e opcionalmente cover letter) escolhendo o documento
+ * correspondente ao idioma da vaga ('pt' -> resume-pt.pdf, 'en' -> resume-en.pdf).
  */
-async function handleResumeIfNeeded(modal: Locator, page: Page, forceUpload = false): Promise<boolean> {
+async function handleResumeIfNeeded(
+  modal: Locator,
+  page: Page,
+  jobLang: JobLanguage,
+  forceUpload = false
+): Promise<boolean> {
   const uploadBtn = modal
     .locator(
       'button:has-text("Carregar currículo"):visible, label:has-text("Carregar currículo"):visible, button:has-text("Upload resume"):visible, label:has-text("Upload resume"):visible, [aria-label*="Carregar currículo" i]:visible, [aria-label*="Upload resume" i]:visible'
@@ -313,50 +325,104 @@ async function handleResumeIfNeeded(modal: Locator, page: Page, forceUpload = fa
     return false;
   }
 
+  const targetResumePath = getResumePath(jobLang);
+  const targetResumeName = path.basename(targetResumePath);
+
+  await handleCoverLetterIfPresent(modal, page, jobLang);
+
   if (!forceUpload) {
-    const alreadySelected = await modal
+    // 1. Verifica se o currículo do idioma correto já está marcado como selecionado
+    const exactSelected = await modal
       .locator(
-        '.jobs-document-upload-redesign-card__container--selected, input[type="radio"][name*="resume"]:checked, input[type="radio"]:checked, [aria-label*="Selected" i]:has-text(".pdf"), [aria-label*="Selecionado" i]:has-text(".pdf")'
+        `.jobs-document-upload-redesign-card__container--selected:has-text("${targetResumeName}"), [aria-label*="Selected" i]:has-text("${targetResumeName}"), [aria-label*="Selecionado" i]:has-text("${targetResumeName}")`
       )
       .count()
       .catch(() => 0);
-    if (alreadySelected > 0) return true;
+    if (exactSelected > 0) {
+      return true;
+    }
 
-    const existingPdfCard = modal
-      .locator('label:has-text(".pdf"):visible, [role="radio"]:has-text(".pdf"):visible')
+    // 2. Verifica se o currículo do idioma correto já existe na lista de recentes do LinkedIn para selecioná-lo
+    const matchingPdfCard = modal
+      .locator(
+        `label:has-text("${targetResumeName}"):visible, [role="radio"]:has-text("${targetResumeName}"):visible, .jobs-document-upload-redesign-card__container:has-text("${targetResumeName}"):visible`
+      )
       .first();
-    if (await existingPdfCard.isVisible().catch(() => false)) {
-      await existingPdfCard.click().catch(() => undefined);
+    if (await matchingPdfCard.isVisible().catch(() => false)) {
+      await matchingPdfCard.click().catch(() => undefined);
+      console.log(`[applier] Currículo selecionado para idioma "${jobLang}": ${targetResumeName}`);
       await sleep(800);
       return true;
     }
   }
 
-  if (!fs.existsSync(RESUME_PATH)) return false;
+  // 3. Caso o currículo do idioma da vaga ainda não esteja listado, faz upload dele
+  if (fs.existsSync(targetResumePath)) {
+    if (hasUploadBtn) {
+      const chooserPromise = page.waitForEvent('filechooser', { timeout: 4_500 }).catch(() => null);
+      await uploadBtn.click().catch(() => undefined);
+      const fileChooser = await chooserPromise;
+      if (fileChooser) {
+        await fileChooser.setFiles(targetResumePath);
+        console.log(`[applier] Currículo (${jobLang}) enviado via filechooser: ${targetResumeName}`);
+        await sleep(randomInt(2500, 3800));
+        return true;
+      }
+    }
 
-  if (hasUploadBtn) {
-    const chooserPromise = page.waitForEvent('filechooser', { timeout: 4_500 }).catch(() => null);
-    await uploadBtn.click().catch(() => undefined);
-    const fileChooser = await chooserPromise;
-    if (fileChooser) {
-      await fileChooser.setFiles(RESUME_PATH);
-      console.log(`[applier] Currículo enviado via filechooser: ${path.basename(RESUME_PATH)}`);
-      await sleep(randomInt(2500, 3800));
+    if (hasModalFileInput) {
+      await modalFileInput.setInputFiles(targetResumePath);
+      console.log(`[applier] Currículo (${jobLang}) enviado via input[file]: ${targetResumeName}`);
+      await sleep(randomInt(2200, 3500));
       return true;
     }
   }
 
-  if (hasModalFileInput) {
-    await modalFileInput.setInputFiles(RESUME_PATH);
-    console.log(`[applier] Currículo enviado via input[file] do modal: ${path.basename(RESUME_PATH)}`);
-    await sleep(randomInt(2200, 3500));
+  // 4. Fallback: se não conseguiu subir arquivo novo, seleciona qualquer PDF já existente no modal
+  const fallbackPdfCard = modal
+    .locator('label:has-text(".pdf"):visible, [role="radio"]:has-text(".pdf"):visible')
+    .first();
+  if (await fallbackPdfCard.isVisible().catch(() => false)) {
+    await fallbackPdfCard.click().catch(() => undefined);
+    await sleep(800);
     return true;
   }
 
   return false;
 }
 
-async function applyValueToField(field: FormField, value: string, page: Page): Promise<void> {
+async function handleCoverLetterIfPresent(
+  modal: Locator,
+  page: Page,
+  jobLang: JobLanguage
+): Promise<void> {
+  const coverLetterPath = getCoverLetterPath(jobLang);
+  if (!coverLetterPath) return;
+
+  const coverUploadBtn = modal
+    .locator(
+      'button:has-text("Carregar carta"):visible, label:has-text("Carregar carta"):visible, button:has-text("Upload cover letter"):visible, label:has-text("Upload cover letter"):visible, [aria-label*="cover letter" i]:visible, [aria-label*="carta de apresentação" i]:visible'
+    )
+    .first();
+
+  if (await coverUploadBtn.isVisible().catch(() => false)) {
+    const chooserPromise = page.waitForEvent('filechooser', { timeout: 4_000 }).catch(() => null);
+    await coverUploadBtn.click().catch(() => undefined);
+    const chooser = await chooserPromise;
+    if (chooser) {
+      await chooser.setFiles(coverLetterPath);
+      console.log(`[applier] Cover letter (${jobLang}) enviada: ${path.basename(coverLetterPath)}`);
+      await sleep(randomInt(1800, 2800));
+    }
+  }
+}
+
+async function applyValueToField(
+  field: FormField,
+  value: string,
+  page: Page,
+  profile: CandidateProfile
+): Promise<void> {
   if (field.fieldType === 'select') {
     await field.locator.selectOption({ label: value }).catch(() => field.locator.selectOption(value));
     return;
@@ -405,21 +471,37 @@ async function applyValueToField(field: FormField, value: string, page: Page): P
 
   await humanType(field.locator, value);
 
-  // Caso o campo seja um typeahead/autocomplete (ex: Cidade / Localização no LinkedIn)
+  // Caso o campo seja um typeahead/autocomplete (ex: Cidade / Localização no LinkedIn clássico ou SDUI)
   const roleAttr = (await field.locator.getAttribute('role').catch(() => '')) ?? '';
   const ariaAuto = (await field.locator.getAttribute('aria-autocomplete').catch(() => '')) ?? '';
-  if (roleAttr === 'combobox' || ariaAuto === 'list' || ariaAuto === 'both') {
-    await sleep(randomInt(900, 1400));
-    const firstOption = page
-      .locator('.basic-typeahead__selectable:visible, [role="listbox"] [role="option"]:visible')
-      .first();
-    if (await firstOption.isVisible().catch(() => false)) {
-      await firstOption.click().catch(async () => {
-        await field.locator.press('ArrowDown');
-        await field.locator.press('Enter');
-      });
+  const isLocationField = /\b(cidade|city|location|localiza[çc][aã]o)\b/i.test(field.label);
+
+  if (roleAttr === 'combobox' || ariaAuto === 'list' || ariaAuto === 'both' || isLocationField) {
+    const selected = await selectFirstTypeaheadOption(page, field.locator);
+    // Se digitou "Goiânia, Goiás, Brasil" em um typeahead de cidade que só filtra pelo nome da cidade, tenta apenas com profile.city
+    if (!selected && isLocationField && value.includes(',')) {
+      await humanType(field.locator, profile.city);
+      await selectFirstTypeaheadOption(page, field.locator);
     }
   }
+}
+
+async function selectFirstTypeaheadOption(page: Page, inputLocator: Locator): Promise<boolean> {
+  await sleep(randomInt(950, 1400));
+  const firstOption = page
+    .locator(
+      '.basic-typeahead__selectable:visible, [role="listbox"] [role="option"]:visible, ul[role="listbox"] li:visible, [data-testid*="typeahead"] [role="option"]:visible'
+    )
+    .first();
+
+  if (await firstOption.isVisible().catch(() => false)) {
+    await firstOption.click().catch(async () => {
+      await inputLocator.press('ArrowDown');
+      await inputLocator.press('Enter');
+    });
+    return true;
+  }
+  return false;
 }
 
 async function waitForSubmissionConfirmation(page: Page): Promise<boolean> {
