@@ -2,17 +2,23 @@ import { z } from 'zod';
 import { getEnv } from '../config/env.js';
 import { sleep } from '../browser/humanize.js';
 
-/** Tentativas extras reservadas para limite de taxa (429) e indisponibilidade (5xx). */
+/** Tentativas extras reservadas para limite de taxa temporário (RPM/TPM) e indisponibilidade (5xx). */
 const MAX_THROTTLE_RETRIES = 3;
 const MAX_BACKOFF_MS = 90_000;
+/** Se a própria API sugerir esperar mais que 2 minutos, tratamos como cota diária esgotada. */
+const DAILY_QUOTA_RETRY_THRESHOLD_MS = 120_000;
 
 export class LlmHttpError extends Error {
+  public readonly isDailyQuota: boolean;
+
   constructor(
     public readonly status: number,
-    public readonly body: string
+    public readonly body: string,
+    isDailyQuota?: boolean
   ) {
     super(`Gemini API HTTP ${status}: ${body.slice(0, 300)}`);
     this.name = 'LlmHttpError';
+    this.isDailyQuota = isDailyQuota ?? (status === 429 && isDailyQuotaExceededBody(body));
   }
 
   get isThrottle(): boolean {
@@ -21,14 +27,109 @@ export class LlmHttpError extends Error {
 }
 
 /**
- * Modelo em uso neste processo. Quando o principal cai (503, timeout, 404), passa para o
- * próximo da lista e fica nele até o fim do run, para não pagar o timeout em toda vaga.
+ * Erro lançado quando TODOS os modelos configurados atingiram o limite diário (RPD/cota zerada).
+ * Não vale esperar 90s nem insistir em outras vagas no mesmo run.
+ */
+export class LlmDailyQuotaError extends LlmHttpError {
+  constructor(body: string, modelSummary?: string) {
+    super(429, body, true);
+    this.name = 'LlmDailyQuotaError';
+    if (modelSummary) {
+      this.message = `Cota diária da API Gemini esgotada (${modelSummary}).`;
+    }
+  }
+}
+
+/**
+ * Modelo em uso neste processo. Quando o principal cai (503, timeout, 404, 429), passa para o
+ * próximo da lista e fica nele até o fim do run, para não pagar o timeout/espera em toda vaga.
  */
 let activeModelIndex = 0;
+let allModelsDailyQuotaExhausted = false;
+let lastDailyQuotaBody = '';
+
+export function isLlmQuotaExhausted(): boolean {
+  return allModelsDailyQuotaExhausted;
+}
 
 function modelChain(): string[] {
   const { LLM_MODEL, LLM_FALLBACK_MODELS } = getEnv();
   return [...new Set([LLM_MODEL, ...LLM_FALLBACK_MODELS])];
+}
+
+/**
+ * Inspeciona o corpo JSON/texto de um HTTP 429 do Gemini para distinguir:
+ * - Cota DIÁRIA esgotada (PerDay, daily, limit: 0, retryDelay > 120s) -> retorna true (não esperar)
+ * - Limite POR MINUTO (PerMinute, RPM/TPM com retryDelay curto) -> retorna false (vale retry)
+ */
+export function isDailyQuotaExceededBody(body: string): boolean {
+  if (!body) return false;
+
+  try {
+    const parsed = JSON.parse(body) as {
+      error?: {
+        message?: string;
+        details?: Array<{
+          quotaId?: string;
+          violations?: Array<{
+            quotaId?: string;
+            quotaMetric?: string;
+            quotaValue?: string | number;
+          }>;
+        }>;
+      };
+    };
+
+    const violations =
+      parsed.error?.details?.flatMap((d) => d.violations ?? []) ?? [];
+
+    if (violations.length > 0) {
+      const hasDailyViolation = violations.some((v) => {
+        const id = String(v.quotaId ?? '');
+        const metric = String(v.quotaMetric ?? '');
+        const val = String(v.quotaValue ?? '');
+        return (
+          /perday|per_day|daily/i.test(id) ||
+          /perday|per_day|daily/i.test(metric) ||
+          val === '0'
+        );
+      });
+      if (hasDailyViolation) return true;
+
+      const onlyMinuteViolations = violations.every((v) => {
+        const id = String(v.quotaId ?? '');
+        const metric = String(v.quotaMetric ?? '');
+        return /perminute|per_minute|persecond|per_second|rpm|tpm/i.test(`${id} ${metric}`);
+      });
+      if (onlyMinuteViolations) return false;
+    }
+  } catch {
+    // Corpo não é JSON completo/válido; cai no heurístico textual abaixo.
+  }
+
+  if (/\b(per\s*day|perday|per_day|daily\s+(?:quota|limit)|requests\s+per\s+day|rpd)\b/i.test(body)) {
+    return true;
+  }
+  if (/\blimit\s*:\s*0\b/i.test(body)) {
+    return true;
+  }
+
+  const retryMs = parseRetryDelayMs(body);
+  if (retryMs !== null && retryMs > DAILY_QUOTA_RETRY_THRESHOLD_MS) {
+    return true;
+  }
+
+  if (/\b(per\s*minute|perminute|per_minute|rpm|tpm)\b/i.test(body)) {
+    return false;
+  }
+
+  // Se disse "exceeded your current quota" sem citar limite por minuto nem devolver retryDelay curto,
+  // na API gratuita do Gemini trata-se de cota diária ou faturamento zerado.
+  if (/exceeded your current quota/i.test(body) && retryMs === null) {
+    return true;
+  }
+
+  return false;
 }
 
 /** Erro que indica o modelo fora do ar ou com cota esgotada (vale trocar de modelo em vez de esperar). */
@@ -40,16 +141,23 @@ function isModelUnavailable(error: unknown): boolean {
 /**
  * Chama o Gemini pedindo JSON e valida com Zod.
  * `maxRetries` vale para falhas de parse/rede (PRD: máx. 1 retry).
- * Modelo indisponível (5xx, timeout, 404) → troca para o próximo de LLM_FALLBACK_MODELS na hora.
- * Sem modelo reserva sobrando, 429/5xx têm orçamento próprio, com espera crescente ou o `retryDelay` da API.
+ * Modelo indisponível (5xx, timeout, 404, 429) → troca para o próximo de LLM_FALLBACK_MODELS na hora.
+ * Sem modelo reserva sobrando:
+ * - Se for cota DIÁRIA esgotada (HTTP 429 PerDay/limit:0): lança LlmDailyQuotaError imediatamente sem sleep.
+ * - Se for limite temporário (RPM/TPM ou 5xx): usa orçamento de retries com backoff.
  */
 export async function callGeminiJson<T>(
   prompt: string,
   schema: z.ZodType<T>,
   maxRetries = 1
 ): Promise<T> {
-  const { LLM_API_KEY, LLM_TIMEOUT_MS } = getEnv();
   const models = modelChain();
+
+  if (allModelsDailyQuotaExhausted) {
+    throw new LlmDailyQuotaError(lastDailyQuotaBody, models.join(', '));
+  }
+
+  const { LLM_API_KEY, LLM_TIMEOUT_MS } = getEnv();
 
   let normalRetries = 0;
   let throttleRetries = 0;
@@ -90,9 +198,23 @@ export async function callGeminiJson<T>(
     } catch (error) {
       if (isModelUnavailable(error) && activeModelIndex < models.length - 1) {
         activeModelIndex++;
-        const reason = error instanceof LlmHttpError ? `HTTP ${error.status}` : 'timeout';
+        const reason =
+          error instanceof LlmHttpError
+            ? error.isDailyQuota
+              ? 'cota diária esgotada (HTTP 429)'
+              : `HTTP ${error.status}`
+            : 'timeout';
         console.warn(`[llm] ${model} indisponível (${reason}); usando ${models[activeModelIndex]} no restante do run.`);
         continue;
+      }
+
+      if (error instanceof LlmHttpError && error.isDailyQuota) {
+        allModelsDailyQuotaExhausted = true;
+        lastDailyQuotaBody = error.body;
+        console.warn(
+          `[llm] ${model}: cota diária esgotada (HTTP 429) e sem modelos reserva disponíveis; pulando chamadas LLM pelo restante do run.`
+        );
+        throw new LlmDailyQuotaError(error.body, models.join(', '));
       }
 
       const throttled = (error instanceof LlmHttpError && error.isThrottle) || isModelUnavailable(error);

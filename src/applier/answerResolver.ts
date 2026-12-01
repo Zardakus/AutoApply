@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { CandidateProfile } from '../config/profile.js';
 import type { AnswerSource } from '../db/jobRepository.js';
-import { callGeminiJson } from '../matcher/llmClient.js';
+import { callGeminiJson, isLlmQuotaExhausted } from '../matcher/llmClient.js';
 import type { FormField } from './formMapper.js';
 
 export const AnswerResultSchema = z.object({
@@ -44,6 +44,15 @@ export async function resolveFieldAnswer(
   // Campos opcionais sem regra determinística não precisam consumir cota da LLM (ex.: perguntas opcionais de diversidade)
   if (!field.isRequired) {
     return { value: null, source: 'unmapped', reason: 'Campo opcional sem regra determinística.' };
+  }
+
+  // Se a cota diária da LLM já se esgotou neste run, evita tentar novamente e libera imediatamente para revisão
+  if (isLlmQuotaExhausted()) {
+    return {
+      value: null,
+      source: 'unmapped',
+      reason: 'Cota diária da LLM esgotada neste run.',
+    };
   }
 
   // 3. Precedência 3: llm_derived restrito a opções fechadas ou formatação de fatos do profile.json

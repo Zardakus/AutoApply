@@ -12,6 +12,7 @@ import {
 } from './browser/session.js';
 import { pauseBetweenJobs } from './browser/humanize.js';
 import { collectEasyApplyJobs } from './collector/linkedinCollector.js';
+import { LlmDailyQuotaError } from './matcher/llmClient.js';
 import { evaluateJobMatch } from './matcher/matchService.js';
 import { AccountBlockedError, runEasyApplyForJob, SelectorFailureError } from './applier/easyApplyRunner.js';
 import { isShutdownRequested, requestShutdown } from './runtime/shutdown.js';
@@ -88,6 +89,12 @@ async function main(): Promise<void> {
           match = await evaluateJobMatch(profile, job);
           consecutiveLlmFailures = 0;
         } catch (err) {
+          if (err instanceof LlmDailyQuotaError) {
+            console.warn(
+              `[matcher] ${err.message} A vaga ${job.title} (${job.company}) segue "discovered"; pulando o restante da triagem para iniciar os envios da fila.`
+            );
+            break;
+          }
           consecutiveLlmFailures++;
           console.warn(
             `[matcher] Falha ao avaliar ${job.title} (${job.company}): ${errorMessageOf(err)}. A vaga segue "discovered".`
