@@ -166,6 +166,15 @@ export async function runEasyApplyForJob(
         }
       }
 
+      // Em etapas de "Experiência profissional" / "Formação acadêmica", preencher um card expandido exige clicar em "Salvar" no card antes de "Avançar"
+      const cardSaveBtn = modal
+        .locator('button:text-is("Salvar"):visible, button:text-is("Save"):visible')
+        .first();
+      if (fields.length > 0 && (await cardSaveBtn.isVisible().catch(() => false))) {
+        await cardSaveBtn.click().catch(() => undefined);
+        await sleep(randomInt(900, 1400));
+      }
+
       // Na etapa final "Revise sua candidatura" / "Review your application", o botão Enviar fica no fim do scroll
       const rawSubmitBtn = modal
         .locator(
@@ -243,6 +252,16 @@ export async function runEasyApplyForJob(
             sameStepCount++;
             resumeHandled = await handleResumeIfNeeded(modal, page, jobLang, true);
             continue;
+          }
+
+          // Se clicar em Avançar expandiu um card que estava colapsado (ex.: "Experiencia laboral" / "Formação acadêmica"),
+          // dá uma chance para o loop preencher os novos campos que acabaram de aparecer
+          if (sameStepCount === 0) {
+            const fieldsAfter = await extractModalFields(modal);
+            if (fieldsAfter.length > fields.length) {
+              sameStepCount++;
+              continue;
+            }
           }
 
           const shot = await saveScreenshot(page, job.linkedin_job_id, 'needs-review-validation');

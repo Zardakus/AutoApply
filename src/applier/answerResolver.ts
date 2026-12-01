@@ -173,17 +173,18 @@ function resolveDeterministic(field: FormField, profile: CandidateProfile): stri
     }
   }
 
-  // Localização / Cidade / Estado / Endereço / País / CEP
+  // Localização / Cidade / Estado / Endereço / País / CEP (nunca em radio/checkbox e sem confundir "privacidade" com "cidade")
   if (
-    q.includes('cidade') ||
-    q.includes('city') ||
-    q.includes('location') ||
-    q.includes('localização') ||
-    q.includes('localizacao') ||
-    q.includes('onde você mora') ||
-    q === 'street address' ||
-    q === 'address' ||
-    q === 'endereço'
+    field.fieldType !== 'radio' &&
+    field.fieldType !== 'checkbox' &&
+    (/\bcidade\b/i.test(q) ||
+      /\bcity\b/i.test(q) ||
+      /\blocation\b/i.test(q) ||
+      /\blocaliza[çc][aã]o\b/i.test(q) ||
+      q.includes('onde você mora') ||
+      q === 'street address' ||
+      q === 'address' ||
+      q === 'endereço')
   ) {
     return `${profile.city}, ${profile.state}, ${profile.country}`;
   }
