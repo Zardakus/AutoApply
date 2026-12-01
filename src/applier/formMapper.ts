@@ -106,7 +106,10 @@ async function inspectInputDom(loc: Locator): Promise<{
             text.length >= 2 &&
             text.length <= 220 &&
             !/^\d+\s*\/\s*\d+$/.test(text) &&
-            !/^(additional questions|perguntas adicionais)$/i.test(text)
+            !/^(additional questions|perguntas adicionais)$/i.test(text) &&
+            !/^(este campo [ée] obrigat[óo]rio|this field is required|campo obrigat[óo]rio|selecione uma op[çc][ãa]o|please make a selection)$/i.test(
+              text
+            )
           ) {
             rawLabel = text;
             break;
@@ -117,9 +120,15 @@ async function inspectInputDom(loc: Locator): Promise<{
       }
     }
 
-    // 6. Placeholder
+    // 6. Placeholder (ou primeira <option> placeholder de <select>, ex.: "Mês" / "Ano")
     if (!rawLabel.trim()) {
       rawLabel = el.getAttribute('placeholder') ?? '';
+    }
+    if (!rawLabel.trim() && tagName === 'select') {
+      const firstOpt = (el as HTMLSelectElement).options?.[0];
+      if (firstOpt) {
+        rawLabel = (firstOpt.text || '').trim();
+      }
     }
 
     const isRequiredAttr =

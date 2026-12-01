@@ -352,6 +352,23 @@ function resolveDeterministic(field: FormField, profile: CandidateProfile): stri
   ) {
     return 'true';
   }
+  if (field.fieldType === 'select' && field.options?.length) {
+    const isMonthSelect =
+      field.options.some((o) => /^(janeiro|january)$/i.test(o.trim())) &&
+      field.options.some((o) => /^(dezembro|december)$/i.test(o.trim()));
+    if (isMonthSelect) {
+      return field.options.find((o) => /^(janeiro|january)$/i.test(o.trim())) ?? field.options[0] ?? null;
+    }
+
+    const isYearSelect =
+      field.options.includes('2022') && field.options.includes('2025');
+    if (isYearSelect) {
+      if (q === 'to' || q === 'até' || q === 'fim') {
+        return field.options.includes('2026') ? '2026' : field.options[0] ?? null;
+      }
+      return '2022';
+    }
+  }
   if ((q === 'from' || q === 'de' || q === 'início' || q === 'mês' || q === 'mes' || q === 'month') && field.fieldType === 'select' && field.options?.length) {
     if (field.options.includes('2022')) return '2022';
     return field.options[0] ?? null;
