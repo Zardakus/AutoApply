@@ -98,6 +98,14 @@ export async function resolveFieldAnswer(
   return { value: result.answer, source: 'llm_derived', reason: result.reason };
 }
 
+function matchesSkillInText(textLower: string, skill: string): boolean {
+  const s = skill.toLowerCase();
+  // Para skills curtas ou com símbolos (ex.: "C#", ".NET", "VB", "SQL"), evita falso positivo dentro de outras palavras
+  const escaped = s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const pattern = new RegExp(`(?:^|[^a-z0-9_])${escaped}(?:$|[^a-z0-9_])`, 'i');
+  return pattern.test(textLower);
+}
+
 function matchBooleanOption(options: string[] | undefined, value: boolean): string | null {
   if (!options || options.length === 0) return value ? 'Sim' : 'Não';
   const yesPatterns = [/^(yes|sim|true)$/i, /\b(yes|sim|i have read and accept|concordo|aceito)\b/i];
@@ -228,27 +236,53 @@ function resolveDeterministic(field: FormField, profile: CandidateProfile): stri
     q.includes('anos') ||
     q.includes('tempo de experiência') ||
     q.includes('experiência com') ||
+    q.includes('experiência profissional') ||
     q.includes('experience with') ||
     q.includes('experience in')
   ) {
     const sortedSkills = Object.entries(profile.experienceYearsBySkill).sort(
       (a, b) => b[0].length - a[0].length
     );
-    for (const [skill, years] of sortedSkills) {
-      if (q.includes(skill.toLowerCase())) {
-        return String(years);
+    const matchedSkill = sortedSkills.find(([skill]) => matchesSkillInText(q, skill));
+
+    // Pergunta booleana (Yes/No) do tipo "Possui experiência profissional com desenvolvimento em Java?"
+    if (field.fieldType === 'radio' || field.fieldType === 'select') {
+      if (matchedSkill) {
+        return matchBooleanOption(field.options, true);
+      }
+      if (
+        /\b(possui|tem|have|has)\b.*\b(experi[eê]ncia|experience)\b/i.test(q) &&
+        /\b(com|em|with|in)\b/i.test(q)
+      ) {
+        return matchBooleanOption(field.options, false);
       }
     }
-    if (q.includes('total') || q.includes('software') || q.includes('desenvolvimento') || q.includes('development')) {
-      return String(profile.totalExperienceYears);
+
+    if (matchedSkill) {
+      return String(matchedSkill[1]);
     }
-    // Se for pergunta direta do LinkedIn "Há quantos anos você já usa [Tecnologia X] no trabalho?" e a skill não está no perfil, responde 0
-    if (
+
+    // Se for pergunta numérica específica de tecnologia ausente no perfil ("Quantos anos de experiência... com [X]?"), responde 0
+    const asksSpecificTechYears =
       q.includes('há quantos anos você já usa') ||
       q.includes('how many years of work experience do you have with') ||
-      q.includes('quantos anos de experiência você tem com')
-    ) {
+      (/\b(quantos anos|how many years)\b/i.test(q) &&
+        /\b(com|em|usando|with|in|using)\b/i.test(q) &&
+        !/\b(desenvolvimento de software|software development|programação|programming|ti|it|área|area|total)\b/i.test(
+          q
+        ));
+    if (asksSpecificTechYears) {
       return '0';
+    }
+
+    if (
+      q.includes('total') ||
+      q.includes('software') ||
+      q.includes('desenvolvimento') ||
+      q.includes('development') ||
+      /\b(quantos anos|how many years)\b/i.test(q)
+    ) {
+      return String(profile.totalExperienceYears);
     }
   }
 
@@ -317,12 +351,13 @@ function resolveDeterministic(field: FormField, profile: CandidateProfile): stri
   ) {
     return 'true';
   }
-  if ((q === 'from' || q === 'de' || q === 'início') && field.fieldType === 'select' && field.options?.length) {
+  if ((q === 'from' || q === 'de' || q === 'início' || q === 'mês' || q === 'mes' || q === 'month') && field.fieldType === 'select' && field.options?.length) {
     if (field.options.includes('2022')) return '2022';
     return field.options[0] ?? null;
   }
-  if ((q === 'to' || q === 'até' || q === 'fim') && field.fieldType === 'select' && field.options?.length) {
+  if ((q === 'to' || q === 'até' || q === 'fim' || q === 'ano' || q === 'year') && field.fieldType === 'select' && field.options?.length) {
     if (field.options.includes('2026')) return '2026';
+    if (field.options.includes('2022')) return '2022';
     return field.options[0] ?? null;
   }
   if (
@@ -353,11 +388,16 @@ function resolveDeterministic(field: FormField, profile: CandidateProfile): stri
     return profile.fixedAnswers['availability'] ?? 'Imediata';
   }
 
-  // Consentimento LGPD / Privacidade / Termos de processamento de dados (checkbox ou select)
+  // Consentimento LGPD / Privacidade / Termos de processamento de dados (checkbox, radio ou select)
   if (
     q.includes('consent') ||
     q.includes('concordo') ||
+    q.includes('concorda') ||
     q.includes('autorizo') ||
+    q.includes('política de privacidade') ||
+    q.includes('politica de privacidade') ||
+    q.includes('privacy policy') ||
+    q.includes('lgpd') ||
     q.includes('dados pessoais') ||
     q.includes('personal data') ||
     q.includes('agree to the terms')
@@ -367,6 +407,20 @@ function resolveDeterministic(field: FormField, profile: CandidateProfile): stri
       const acceptOpt = field.options.find((o) => /\b(accept|agree|concordo|aceito|yes|sim)\b/i.test(o));
       if (acceptOpt) return acceptOpt;
     }
+  }
+
+  // Já trabalhou ou trabalha atualmente na empresa contratante
+  if (
+    q.includes('já trabalhou') ||
+    q.includes('ja trabalhou') ||
+    q.includes('worked at') ||
+    q.includes('worked for') ||
+    q.includes('previously worked') ||
+    q.includes('former employee') ||
+    q.includes('ex-funcionário') ||
+    q.includes('ex-funcionario')
+  ) {
+    return matchBooleanOption(field.options, false);
   }
 
   // Como conheceu a vaga (LinkedIn)

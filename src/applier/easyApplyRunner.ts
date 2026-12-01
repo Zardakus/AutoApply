@@ -228,26 +228,34 @@ export async function runEasyApplyForJob(
       await nextBtn.click();
       await sleep(randomInt(1500, 2800));
 
-      // 1. Verifica erro de validação inline (interface clássica e nova SDUI)
-      const validationError = await detectModalValidationError(modal);
-      if (validationError) {
-        if (/curr[íi]culo|resume/i.test(validationError) && sameStepCount === 0) {
-          sameStepCount++;
-          resumeHandled = await handleResumeIfNeeded(modal, page, jobLang, true);
-          continue;
-        }
+      // Verifica se o modal avançou para outra página (ex.: 2 de 5 -> 3 de 5)
+      const stepSignatureAfter = await getModalStepSignature(modal);
+      const pageBefore = extractPageProgress(stepSignatureBefore);
+      const pageAfter = extractPageProgress(stepSignatureAfter);
+      const advancedToNewPage = Boolean(pageBefore && pageAfter && pageBefore !== pageAfter);
 
-        const shot = await saveScreenshot(page, job.linkedin_job_id, 'needs-review-validation');
-        await closeModalSafely(modal, page);
-        repo.markJobOutcome(job.id, 'needs_review', {
-          screenshotPath: shot,
-          lastError: `Erro de validação do LinkedIn: "${validationError}"`,
-        });
-        return 'needs_review';
+      // 1. Verifica erro de validação inline apenas se continuou na mesma página (se mudou de página,
+      //    o erro pertence a campos pré-validados da nova etapa que ainda serão preenchidos na próxima iteração)
+      if (!advancedToNewPage) {
+        const validationError = await detectModalValidationError(modal);
+        if (validationError) {
+          if (/curr[íi]culo|resume/i.test(validationError) && sameStepCount === 0) {
+            sameStepCount++;
+            resumeHandled = await handleResumeIfNeeded(modal, page, jobLang, true);
+            continue;
+          }
+
+          const shot = await saveScreenshot(page, job.linkedin_job_id, 'needs-review-validation');
+          await closeModalSafely(modal, page);
+          repo.markJobOutcome(job.id, 'needs_review', {
+            screenshotPath: shot,
+            lastError: `Erro de validação do LinkedIn: "${validationError}"`,
+          });
+          return 'needs_review';
+        }
       }
 
       // 2. Verifica se o modal ficou preso exatamente na mesma página após clicar em Avançar
-      const stepSignatureAfter = await getModalStepSignature(modal);
       if (stepSignatureAfter && stepSignatureAfter === stepSignatureBefore) {
         sameStepCount++;
         if (sameStepCount >= 2) {
@@ -280,6 +288,11 @@ export async function runEasyApplyForJob(
     });
     return 'failed';
   }
+}
+
+function extractPageProgress(signature: string): string | null {
+  const match = signature.match(/\b(\d+\s+de\s+\d+\s+p[áa]ginas|\d+\s+of\s+\d+\s+pages|\d+%)\b/i);
+  return match ? match[1]!.toLowerCase() : null;
 }
 
 async function getModalStepSignature(modal: Locator, fields?: FormField[]): Promise<string> {
