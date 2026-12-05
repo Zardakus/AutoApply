@@ -10,7 +10,7 @@ const EnvSchema = z.object({
     .default('gemini-3.5-flash,gemini-3.5-flash-lite')
     .transform((v) => v.split(',').map((m) => m.trim()).filter(Boolean)),
   LLM_TIMEOUT_MS: z.coerce.number().int().min(5_000).max(300_000).default(45_000),
-  MATCH_THRESHOLD: z.coerce.number().int().min(0).max(100).default(80),
+  MATCH_THRESHOLD: z.coerce.number().int().min(0).max(100).default(75),
   MAX_DAILY_APPLIES: z.coerce.number().int().min(1).max(100).default(20),
   MAX_JOBS_PER_RUN: z.coerce.number().int().min(1).max(200).default(40),
   MAX_PAGES_PER_QUERY: z.coerce.number().int().min(1).max(20).default(3),

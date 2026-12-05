@@ -157,10 +157,65 @@ export function checkJuniorEligibility(job: JobInput): {
   };
 }
 
+const CORE_DOTNET_REGEX =
+  /(?:\.net\b|\bdotnet\b|\bc#|c\s*sharp\b|\bcsharp\b|asp\.net|\bblazor\b|\bentity\s+framework\b|\bnhibernate\b)/i;
+
+const INCOMPATIBLE_TITLE_REGEX =
+  /\b(java|kotlin|python|php|lamp|ruby|rails|golang|rust|cobol|abap|sap\b|salesforce|servicenow|wordpress|drupal|magento|ios|swift|android|flutter|react\s+native|qa\b|quality\s+assurance|test\s+automation|customer\s+support|support\s+specialist|scrum\s+master|product\s+owner|product\s+manager|project\s+manager|engineering\s+manager|tech\s+manager|devsecops|appsec|cybersecurity|security\s+engineer|data\s+scientist|data\s+engineer|ml\s+engineer|devops\s+engineer|sre\b|dba\b|ui\/ux|ux\s+designer|front[-\s]?end\s+only)\b/i;
+
+const INCOMPATIBLE_DESC_STACK_REGEX =
+  /\b(spring\s*boot|quarkus|hibernate|django|fastapi|flask|laravel|symfony|ruby\s+on\s+rails|sap\s+btp|kotlin|golang)\b/i;
+
+/**
+ * Pré-filtro determinístico de stack/cargo para evitar gastar cota diária do Gemini
+ * em vagas que claramente pertencem a outra stack (Java, Python, PHP, Ruby, QA, Manager, etc.)
+ * e não mencionam .NET / C#.
+ */
+export function checkStackCompatibility(job: JobInput): {
+  compatible: boolean;
+  reason?: string;
+} {
+  const fullText = `${job.title}\n${job.description}`;
+
+  // Se menciona explicitamente .NET / C# / ASP.NET / Blazor em qualquer parte, sempre deixa a IA avaliar
+  if (CORE_DOTNET_REGEX.test(fullText)) {
+    return { compatible: true };
+  }
+
+  const titleMatch = job.title.match(INCOMPATIBLE_TITLE_REGEX);
+  if (titleMatch) {
+    return {
+      compatible: false,
+      reason: `Pré-filtro local: título focado em "${titleMatch[0]}" sem menção a .NET/C# na vaga.`,
+    };
+  }
+
+  // Se não menciona .NET/C# nem no título nem na descrição, mas cita forte stack concorrente na descrição
+  const descMatch = job.description.match(INCOMPATIBLE_DESC_STACK_REGEX);
+  if (descMatch) {
+    return {
+      compatible: false,
+      reason: `Pré-filtro local: descrição focada em "${descMatch[0]}" sem menção a .NET/C#.`,
+    };
+  }
+
+  return { compatible: true };
+}
+
 export async function evaluateJobMatch(
   profile: CandidateProfile,
   job: JobInput
 ): Promise<MatchResult> {
+  const stackCheck = checkStackCompatibility(job);
+  if (!stackCheck.compatible) {
+    return {
+      score: 15,
+      matchedSkills: [],
+      missingSkills: ['.NET / C#'],
+      reason: stackCheck.reason ?? 'Stack principal incompatível com perfil .NET/C#.',
+    };
+  }
+
   const juniorCheck = checkJuniorEligibility(job);
   if (!juniorCheck.eligible) {
     return {
