@@ -175,12 +175,13 @@ export class JobRepository {
   }
 
   listJobsByStatus(status: JobStatus, limit: number): JobRecord[] {
+    const order = status === 'queued' ? 'DESC' : 'ASC';
     return this.db
       .prepare(
         `SELECT id, linkedin_job_id, title, company, location, url, description, status, match_score, match_reason
          FROM jobs
          WHERE status = ?
-         ORDER BY id ASC
+         ORDER BY id ${order}
          LIMIT ?`
       )
       .all(status, limit) as JobRecord[];

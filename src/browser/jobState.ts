@@ -34,17 +34,20 @@ const APPLIED_PATTERNS = [
 ];
 
 /**
- * Interface nova (SDUI): não há classes estáveis para o cabeçalho, então lê o texto do painel
- * de detalhes só até o título "Sobre a vaga"/"About the job", deixando a descrição de fora.
+ * Interface nova (SDUI): lê o cabeçalho do painel de detalhes (na busca ou em /jobs/view/)
+ * apenas até o título "Sobre a vaga"/"About the job", deixando a descrição de fora.
  */
 async function semanticTopCardText(page: Page): Promise<string> {
   return page
     .evaluate(() => {
-      const root = document.querySelector<HTMLElement>('[data-sdui-screen*="SemanticJobDetails"]');
+      const root =
+        document.querySelector<HTMLElement>('[data-sdui-screen*="SemanticJobDetails"]') ??
+        document.querySelector<HTMLElement>('[data-sdui-screen*="JobDetails"]') ??
+        document.querySelector<HTMLElement>('main');
       if (!root) return '';
       const text = root.innerText;
       const cut = text.search(/\n\s*(Sobre a vaga|About the job)\s*\n/i);
-      return cut > 0 ? text.slice(0, cut) : text.slice(0, 800);
+      return cut > 0 ? text.slice(0, cut) : text.slice(0, 1200);
     })
     .catch(() => '');
 }
