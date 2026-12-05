@@ -84,11 +84,11 @@ export async function collectEasyApplyJobs(
         if (discoveredCount >= options.maxJobsPerRun || shouldStop()) break;
 
         const card = cards.nth(i);
-        const componentKey = await card.getAttribute('componentkey');
+        const componentKey = await card.getAttribute('componentkey', { timeout: 3_000 }).catch(() => null);
         const isSemanticCard = componentKey?.startsWith(SEMANTIC_CARD_KEY_PREFIX) ?? false;
         const rawJobId =
-          (await card.getAttribute('data-occludable-job-id')) ??
-          (await card.getAttribute('data-job-id')) ??
+          (await card.getAttribute('data-occludable-job-id', { timeout: 3_000 }).catch(() => null)) ??
+          (await card.getAttribute('data-job-id', { timeout: 3_000 }).catch(() => null)) ??
           (isSemanticCard ? componentKey!.slice(SEMANTIC_CARD_KEY_PREFIX.length) : null);
         const jobId = rawJobId?.trim();
 
