@@ -20,8 +20,23 @@ export async function resolveFieldAnswer(
   field: FormField,
   profile: CandidateProfile
 ): Promise<ResolvedAnswer> {
-  // 1. Precedência 1: manter campo já pré-preenchido pelo LinkedIn
+  // 1. Precedência 1: manter campo já pré-preenchido pelo LinkedIn,
+  //    exceto campo de e-mail quando o profile.email preferido estiver disponível para seleção/preenchimento
   if (field.currentValue) {
+    const qLower = field.label.toLowerCase();
+    const isEmailField = qLower.includes('email') || qLower.includes('e-mail');
+    if (isEmailField && field.currentValue.toLowerCase() !== profile.email.toLowerCase()) {
+      if (field.fieldType === 'select' && field.options?.length) {
+        const preferredOpt = field.options.find(
+          (o) => o.trim().toLowerCase() === profile.email.toLowerCase()
+        );
+        if (preferredOpt) {
+          return { value: preferredOpt, source: 'profile_rule' };
+        }
+      } else if (field.fieldType === 'text') {
+        return { value: profile.email, source: 'profile_rule' };
+      }
+    }
     return { value: field.currentValue, source: 'prefilled' };
   }
 
