@@ -1,9 +1,9 @@
 node_modules/
 dist/
 .env
-data/auto_apply.db
-data/auto_apply.db-shm
-data/auto_apply.db-wal
+data/*.db
+data/*.db-shm
+data/*.db-wal
 data/resume.pdf
 profiles/linkedin-chromium/
 profiles/.lock
