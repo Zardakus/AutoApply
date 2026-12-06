@@ -44,8 +44,15 @@ export class LlmDailyQuotaError extends LlmHttpError {
  * Modelo em uso neste processo. Quando o principal cai (503, timeout, 404, 429), passa para o
  * próximo da lista e fica nele até o fim do run, para não pagar o timeout/espera em toda vaga.
  */
+interface FallbackProviderConfig {
+  name: string;
+  baseUrl: string;
+  apiKey?: string;
+  model: string;
+}
+
 let activeModelIndex = 0;
-let usingFallbackProvider = false;
+let activeFallbackIndex = -1;
 let allModelsDailyQuotaExhausted = false;
 let lastDailyQuotaBody = '';
 
@@ -53,9 +60,26 @@ export function isLlmQuotaExhausted(): boolean {
   return allModelsDailyQuotaExhausted;
 }
 
-function hasFallbackProvider(): boolean {
-  const { FALLBACK_LLM_BASE_URL, FALLBACK_LLM_MODEL } = getEnv();
-  return Boolean(FALLBACK_LLM_BASE_URL && FALLBACK_LLM_MODEL);
+export function getFallbackProviders(): FallbackProviderConfig[] {
+  const env = getEnv();
+  const list: FallbackProviderConfig[] = [];
+  if (env.FALLBACK_LLM_BASE_URL && env.FALLBACK_LLM_MODEL) {
+    list.push({
+      name: `${env.FALLBACK_LLM_MODEL} (${new URL(env.FALLBACK_LLM_BASE_URL).hostname})`,
+      baseUrl: env.FALLBACK_LLM_BASE_URL,
+      apiKey: env.FALLBACK_LLM_API_KEY,
+      model: env.FALLBACK_LLM_MODEL,
+    });
+  }
+  if (env.FALLBACK_LLM_2_BASE_URL && env.FALLBACK_LLM_2_MODEL) {
+    list.push({
+      name: `${env.FALLBACK_LLM_2_MODEL} (${new URL(env.FALLBACK_LLM_2_BASE_URL).hostname})`,
+      baseUrl: env.FALLBACK_LLM_2_BASE_URL,
+      apiKey: env.FALLBACK_LLM_2_API_KEY,
+      model: env.FALLBACK_LLM_2_MODEL,
+    });
+  }
+  return list;
 }
 
 function parseJsonResponseText<T>(rawText: string, schema: z.ZodType<T>): T {
@@ -64,7 +88,16 @@ function parseJsonResponseText<T>(rawText: string, schema: z.ZodType<T>): T {
     .replace(/^```(?:json)?\s*/i, '')
     .replace(/\s*```$/i, '')
     .trim();
-  return schema.parse(JSON.parse(unwrapped));
+  try {
+    return schema.parse(JSON.parse(unwrapped));
+  } catch {
+    const start = unwrapped.indexOf('{');
+    const end = unwrapped.lastIndexOf('}');
+    if (start >= 0 && end > start) {
+      return schema.parse(JSON.parse(unwrapped.slice(start, end + 1)));
+    }
+    throw new Error(`Resposta da LLM não contém JSON válido: ${unwrapped.slice(0, 160)}`);
+  }
 }
 
 function modelChain(): string[] {
@@ -167,13 +200,14 @@ export async function callGeminiJson<T>(
   maxRetries = 1
 ): Promise<T> {
   const models = modelChain();
+  const fallbacks = getFallbackProviders();
 
   if (allModelsDailyQuotaExhausted) {
-    throw new LlmDailyQuotaError(lastDailyQuotaBody, models.join(', '));
+    throw new LlmDailyQuotaError(lastDailyQuotaBody, [...models, ...fallbacks.map((f) => f.name)].join(', '));
   }
 
-  if (usingFallbackProvider && hasFallbackProvider()) {
-    return callOpenAiCompatibleJson(prompt, schema, maxRetries);
+  if (activeFallbackIndex >= 0 && activeFallbackIndex < fallbacks.length) {
+    return callFallbackCascadeJson(prompt, schema, maxRetries);
   }
 
   const { LLM_API_KEY, LLM_TIMEOUT_MS } = getEnv();
@@ -228,13 +262,12 @@ export async function callGeminiJson<T>(
       }
 
       if (error instanceof LlmHttpError && error.isDailyQuota) {
-        if (hasFallbackProvider()) {
-          const { FALLBACK_LLM_BASE_URL, FALLBACK_LLM_MODEL } = getEnv();
-          usingFallbackProvider = true;
+        if (fallbacks.length > 0) {
+          activeFallbackIndex = 0;
           console.warn(
-            `[llm] ${model}: cota diária do Gemini esgotada; alternando para provedor reserva (${FALLBACK_LLM_MODEL} em ${FALLBACK_LLM_BASE_URL}) pelo restante do run.`
+            `[llm] ${model}: cota diária do Gemini esgotada; alternando para provedor reserva #1 (${fallbacks[0]!.name}) pelo restante do run.`
           );
-          return callOpenAiCompatibleJson(prompt, schema, maxRetries);
+          return callFallbackCascadeJson(prompt, schema, maxRetries);
         }
         allModelsDailyQuotaExhausted = true;
         lastDailyQuotaBody = error.body;
@@ -247,13 +280,12 @@ export async function callGeminiJson<T>(
       const throttled = (error instanceof LlmHttpError && error.isThrottle) || isModelUnavailable(error);
       if (throttled && !(error instanceof LlmHttpError && error.status === 404)) {
         if (throttleRetries >= MAX_THROTTLE_RETRIES) {
-          if (hasFallbackProvider()) {
-            const { FALLBACK_LLM_BASE_URL, FALLBACK_LLM_MODEL } = getEnv();
-            usingFallbackProvider = true;
+          if (fallbacks.length > 0) {
+            activeFallbackIndex = 0;
             console.warn(
-              `[llm] ${model}: indisponível após ${MAX_THROTTLE_RETRIES} tentativas; alternando para provedor reserva (${FALLBACK_LLM_MODEL} em ${FALLBACK_LLM_BASE_URL}).`
+              `[llm] ${model}: indisponível após ${MAX_THROTTLE_RETRIES} tentativas; alternando para provedor reserva #1 (${fallbacks[0]!.name}).`
             );
-            return callOpenAiCompatibleJson(prompt, schema, maxRetries);
+            return callFallbackCascadeJson(prompt, schema, maxRetries);
           }
           throw toError(error);
         }
@@ -273,44 +305,44 @@ export async function callGeminiJson<T>(
   }
 }
 
-async function callOpenAiCompatibleJson<T>(
+async function callFallbackCascadeJson<T>(
   prompt: string,
   schema: z.ZodType<T>,
   maxRetries = 1
 ): Promise<T> {
-  const {
-    FALLBACK_LLM_BASE_URL,
-    FALLBACK_LLM_API_KEY,
-    FALLBACK_LLM_MODEL,
-    LLM_TIMEOUT_MS,
-  } = getEnv();
-
-  if (!FALLBACK_LLM_BASE_URL || !FALLBACK_LLM_MODEL) {
-    throw new Error('Provedor reserva OpenAI-compatible não configurado.');
-  }
-
-  const base = FALLBACK_LLM_BASE_URL.replace(/\/+$/, '');
-  const endpoint = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-  };
-  if (FALLBACK_LLM_API_KEY) {
-    headers['Authorization'] = `Bearer ${FALLBACK_LLM_API_KEY}`;
-  }
+  const fallbacks = getFallbackProviders();
+  const { LLM_TIMEOUT_MS } = getEnv();
 
   let normalRetries = 0;
   let throttleRetries = 0;
 
   for (;;) {
+    const provider = fallbacks[activeFallbackIndex];
+    if (!provider) {
+      allModelsDailyQuotaExhausted = true;
+      throw new LlmDailyQuotaError(lastDailyQuotaBody, ['Gemini', ...fallbacks.map((f) => f.name)].join(' -> '));
+    }
+
+    const base = provider.baseUrl.replace(/\/+$/, '');
+    const endpoint = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    if (provider.apiKey) {
+      headers['Authorization'] = `Bearer ${provider.apiKey}`;
+    }
+
+    const useResponseFormat = !provider.baseUrl.includes('openrouter.ai');
+
     try {
       const response = await fetch(endpoint, {
         method: 'POST',
         headers,
         signal: AbortSignal.timeout(LLM_TIMEOUT_MS),
         body: JSON.stringify({
-          model: FALLBACK_LLM_MODEL,
+          model: provider.model,
           temperature: 0.1,
-          response_format: { type: 'json_object' },
+          ...(useResponseFormat ? { response_format: { type: 'json_object' } } : {}),
           messages: [{ role: 'user', content: prompt }],
         }),
       });
@@ -324,18 +356,35 @@ async function callOpenAiCompatibleJson<T>(
       };
       const rawText = payload.choices?.[0]?.message?.content;
       if (!rawText) {
-        throw new Error('Resposta vazia do provedor reserva.');
+        throw new Error(`Resposta vazia do provedor reserva (${provider.name}).`);
       }
 
       return parseJsonResponseText(rawText, schema);
     } catch (error) {
+      const canAdvance = activeFallbackIndex < fallbacks.length - 1;
+      const isFatalProviderError =
+        error instanceof LlmHttpError &&
+        (error.status === 401 || error.status === 402 || error.status === 403 || error.status === 404 || error.isDailyQuota);
+
+      if ((isFatalProviderError || isModelUnavailable(error)) && canAdvance) {
+        activeFallbackIndex++;
+        const nextProvider = fallbacks[activeFallbackIndex]!;
+        const reason = error instanceof LlmHttpError ? `HTTP ${error.status}` : 'erro/timeout';
+        console.warn(
+          `[llm] Provedor reserva (${provider.name}) indisponível (${reason}); alternando para #${activeFallbackIndex + 1} (${nextProvider.name}).`
+        );
+        normalRetries = 0;
+        throttleRetries = 0;
+        continue;
+      }
+
       if (error instanceof LlmHttpError && error.isDailyQuota) {
         allModelsDailyQuotaExhausted = true;
         lastDailyQuotaBody = error.body;
         console.warn(
-          `[llm] Provedor reserva (${FALLBACK_LLM_MODEL}): cota diária esgotada (HTTP 429); pulando chamadas LLM pelo restante do run.`
+          `[llm] Provedor reserva (${provider.name}): cota diária esgotada (HTTP 429) e sem outros reservas; pulando chamadas LLM pelo restante do run.`
         );
-        throw new LlmDailyQuotaError(error.body, `Gemini + ${FALLBACK_LLM_MODEL}`);
+        throw new LlmDailyQuotaError(error.body, ['Gemini', ...fallbacks.map((f) => f.name)].join(' -> '));
       }
 
       const throttled = (error instanceof LlmHttpError && error.isThrottle) || isModelUnavailable(error);
@@ -346,7 +395,7 @@ async function callOpenAiCompatibleJson<T>(
         const waitMs = Math.min(parseRetryDelayMs(body) ?? 10_000 * 2 ** (throttleRetries - 1), MAX_BACKOFF_MS);
         const reason = error instanceof LlmHttpError ? `HTTP ${error.status}` : 'timeout';
         console.warn(
-          `[llm] Provedor reserva (${FALLBACK_LLM_MODEL}): ${reason}; nova tentativa em ${Math.round(waitMs / 1000)}s (${throttleRetries}/${MAX_THROTTLE_RETRIES}).`
+          `[llm] Provedor reserva (${provider.name}): ${reason}; nova tentativa em ${Math.round(waitMs / 1000)}s (${throttleRetries}/${MAX_THROTTLE_RETRIES}).`
         );
         await sleep(waitMs);
         continue;

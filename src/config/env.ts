@@ -17,10 +17,13 @@ const EnvSchema = z.object({
     .string()
     .default('gemini-3.5-flash,gemini-3.5-flash-lite')
     .transform((v) => v.split(',').map((m) => m.trim()).filter(Boolean)),
-  /** Provedor reserva OpenAI-compatible (ex.: Groq, OpenRouter, Ollama) usado quando a cota do Gemini esgota. */
+  /** Provedores reserva OpenAI-compatible em cascata (ex.: Mistral, OpenRouter, Groq, Ollama). */
   FALLBACK_LLM_BASE_URL: optionalNonEmptyString,
   FALLBACK_LLM_API_KEY: optionalNonEmptyString,
   FALLBACK_LLM_MODEL: optionalNonEmptyString,
+  FALLBACK_LLM_2_BASE_URL: optionalNonEmptyString,
+  FALLBACK_LLM_2_API_KEY: optionalNonEmptyString,
+  FALLBACK_LLM_2_MODEL: optionalNonEmptyString,
   LLM_TIMEOUT_MS: z.coerce.number().int().min(5_000).max(300_000).default(45_000),
   /** Quantidade máxima de vagas avaliadas por chamada de LLM (Batch Matching). */
   MATCH_BATCH_SIZE: z.coerce.number().int().min(1).max(15).default(8),
