@@ -3,7 +3,7 @@ PRAGMA foreign_keys = ON;
 
 CREATE TABLE IF NOT EXISTS runs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  mode TEXT NOT NULL CHECK (mode IN ('auto', 'dry', 'retry_review', 'radar')),
+  mode TEXT NOT NULL CHECK (mode IN ('auto', 'dry', 'retry_review', 'radar', 'external_dry', 'external_auto')),
   started_at TEXT NOT NULL DEFAULT (datetime('now')),
   finished_at TEXT,
   status TEXT NOT NULL CHECK (

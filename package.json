@@ -8,6 +8,8 @@
     "run:dry": "tsx src/index.ts --mode=dry",
     "run:auto": "tsx src/index.ts --mode=auto",
     "radar": "tsx src/index.ts --mode=radar",
+    "external:dry": "tsx src/index.ts --mode=external_dry",
+    "external:auto": "tsx src/index.ts --mode=external_auto",
     "retry:review": "tsx src/index.ts --mode=retry_review",
     "dashboard": "tsx src/cli/dashboard.ts --open",
     "schedule:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/register-scheduled-task.ps1",

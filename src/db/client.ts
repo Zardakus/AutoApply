@@ -55,17 +55,20 @@ function runMigrations(db: Database.Database): void {
      WHERE status = 'applied' AND follow_up_status IS NULL`
   );
 
-  // Migração segura da constraint CHECK(mode IN (...)) na tabela runs para aceitar o modo 'radar'
+  // Migração segura da constraint CHECK(mode IN (...)) na tabela runs para aceitar modos radar e external_*
   const runsTableSql = db
     .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'runs'`)
     .get() as { sql?: string } | undefined;
-  if (runsTableSql?.sql && !runsTableSql.sql.includes("'radar'")) {
+  if (
+    runsTableSql?.sql &&
+    (!runsTableSql.sql.includes("'radar'") || !runsTableSql.sql.includes("'external_auto'"))
+  ) {
     db.exec('PRAGMA foreign_keys = OFF;');
     db.exec(`
       BEGIN TRANSACTION;
       CREATE TABLE runs_new (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        mode TEXT NOT NULL CHECK (mode IN ('auto', 'dry', 'retry_review', 'radar')),
+        mode TEXT NOT NULL CHECK (mode IN ('auto', 'dry', 'retry_review', 'radar', 'external_dry', 'external_auto')),
         started_at TEXT NOT NULL DEFAULT (datetime('now')),
         finished_at TEXT,
         status TEXT NOT NULL CHECK (

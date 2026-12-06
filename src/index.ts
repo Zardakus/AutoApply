@@ -20,6 +20,7 @@ import {
   type MatchResult,
 } from './matcher/matchService.js';
 import { AccountBlockedError, runEasyApplyForJob, SelectorFailureError } from './applier/easyApplyRunner.js';
+import { runExternalApplyForJob } from './external/externalApplyRunner.js';
 import { isShutdownRequested, requestShutdown } from './runtime/shutdown.js';
 
 /** Falhas seguidas da LLM na triagem antes de desistir do restante (provável cota esgotada). */
@@ -28,7 +29,14 @@ const MAX_CONSECUTIVE_LLM_FAILURES = 3;
 function parseMode(): RunMode {
   const arg = process.argv.find((a) => a.startsWith('--mode='));
   const value = arg?.split('=')[1];
-  if (value === 'dry' || value === 'auto' || value === 'retry_review' || value === 'radar') {
+  if (
+    value === 'dry' ||
+    value === 'auto' ||
+    value === 'retry_review' ||
+    value === 'radar' ||
+    value === 'external_dry' ||
+    value === 'external_auto'
+  ) {
     return value;
   }
   return 'dry';
@@ -72,8 +80,9 @@ async function main(): Promise<void> {
     console.log(`[cli] Iniciando run #${runId} em modo "${mode}"...`);
     context = await openPersistentContext(env.HEADLESS);
 
-    // Estágio 1: Coleta (exceto retry_review)
-    if (mode !== 'retry_review') {
+    // Estágio 1 e 2: Coleta e Triagem (apenas em auto, dry e radar)
+    const isExternalApplyMode = mode === 'external_dry' || mode === 'external_auto';
+    if (mode !== 'retry_review' && !isExternalApplyMode) {
       const isRadar = mode === 'radar';
       const collectMode = isRadar ? 'external' : 'easy_apply';
 
@@ -181,8 +190,47 @@ async function main(): Promise<void> {
       }
     }
 
-    // Estágio 3: Envio automático / Dry-Run apenas para vagas Easy Apply (modo 'radar' alimenta o Dashboard e o futuro Passo 2)
-    if (mode !== 'radar') {
+    // Estágio 3: Envio automático / Dry-Run
+    if (isExternalApplyMode) {
+      const isDry = mode === 'external_dry';
+      const externalQueue = repo.listJobsByStatus('queued', env.MAX_JOBS_PER_RUN, 'external');
+      console.log(
+        `[external] Processando ${externalQueue.length} vaga(s) externa(s) na fila (modo: ${isDry ? 'dry-run' : 'auto'})...`
+      );
+
+      for (const job of externalQueue) {
+        if (isShutdownRequested()) break;
+
+        if (!isDry) {
+          const extAppliedLast24h = repo.countAppliedLast24h('external');
+          if (extAppliedLast24h >= env.MAX_DAILY_EXTERNAL_APPLIES) {
+            console.log(
+              `[quota] Limite de ${env.MAX_DAILY_EXTERNAL_APPLIES} candidaturas externas nas últimas 24h atingido.`
+            );
+            break;
+          }
+        }
+
+        const res = await runExternalApplyForJob(context, repo, profile, job, {
+          dryRun: isDry,
+          runId,
+        });
+
+        if (res.outcome === 'applied') counters.applied++;
+        if (res.outcome === 'needs_review') counters.needsReview++;
+        if (res.outcome === 'failed') counters.failed++;
+
+        console.log(
+          `[external] ${job.title} (${job.company}) [${res.atsPlatform}] -> ${res.outcome}${
+            res.externalUrl ? ` (${res.externalUrl})` : ''
+          }`
+        );
+
+        if (!isShutdownRequested()) {
+          await pauseBetweenJobs();
+        }
+      }
+    } else if (mode !== 'radar') {
       const targetStatus = mode === 'retry_review' ? 'needs_review' : 'queued';
       const queue = repo.listJobsByStatus(targetStatus, env.MAX_JOBS_PER_RUN, 'easy_apply');
       let consecutiveSelectorErrors = 0;
@@ -191,7 +239,7 @@ async function main(): Promise<void> {
         if (isShutdownRequested()) break;
 
         if (mode !== 'dry') {
-          const appliedLast24h = repo.countAppliedLast24h();
+          const appliedLast24h = repo.countAppliedLast24h('easy_apply');
           if (appliedLast24h >= env.MAX_DAILY_APPLIES) {
             console.log(`[quota] Limite de ${env.MAX_DAILY_APPLIES} candidaturas nas últimas 24h atingido.`);
             break;

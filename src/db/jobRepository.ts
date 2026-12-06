@@ -1,6 +1,6 @@
 import { getDb } from './client.js';
 
-export type RunMode = 'auto' | 'dry' | 'retry_review' | 'radar';
+export type RunMode = 'auto' | 'dry' | 'retry_review' | 'radar' | 'external_dry' | 'external_auto';
 export type ApplyType = 'easy_apply' | 'external';
 export type AtsPlatform =
   | 'greenhouse'
@@ -141,12 +141,25 @@ export class JobRepository {
       );
   }
 
-  countAppliedLast24h(): number {
+  countAppliedLast24h(applyType?: ApplyType): number {
+    if (applyType) {
+      const row = this.db
+        .prepare(
+          `SELECT COUNT(*) AS total
+           FROM jobs
+           WHERE status = 'applied'
+             AND COALESCE(apply_type, 'easy_apply') = ?
+             AND applied_at >= datetime('now', '-24 hours')`
+        )
+        .get(applyType) as { total: number };
+      return row.total;
+    }
     const row = this.db
       .prepare(
         `SELECT COUNT(*) AS total
          FROM jobs
          WHERE status = 'applied'
+           AND COALESCE(apply_type, 'easy_apply') = 'easy_apply'
            AND applied_at >= datetime('now', '-24 hours')`
       )
       .get() as { total: number };
@@ -360,6 +373,21 @@ export class JobRepository {
          WHERE id = ?`
       )
       .run(jobId);
+  }
+
+  updateExternalDestination(
+    jobId: number,
+    externalApplyUrl: string | null,
+    atsPlatform: AtsPlatform
+  ): void {
+    this.db
+      .prepare(
+        `UPDATE jobs
+         SET external_apply_url = COALESCE(?, external_apply_url),
+             ats_platform = ?
+         WHERE id = ?`
+      )
+      .run(externalApplyUrl, atsPlatform, jobId);
   }
 
   markJobOutcome(

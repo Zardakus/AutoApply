@@ -29,6 +29,7 @@ const EnvSchema = z.object({
   MATCH_BATCH_SIZE: z.coerce.number().int().min(1).max(15).default(8),
   MATCH_THRESHOLD: z.coerce.number().int().min(0).max(100).default(75),
   MAX_DAILY_APPLIES: z.coerce.number().int().min(1).max(100).default(20),
+  MAX_DAILY_EXTERNAL_APPLIES: z.coerce.number().int().min(1).max(100).default(15),
   MAX_JOBS_PER_RUN: z.coerce.number().int().min(1).max(200).default(40),
   MAX_PAGES_PER_QUERY: z.coerce.number().int().min(1).max(20).default(3),
   MAX_CONSECUTIVE_SELECTOR_ERRORS: z.coerce.number().int().min(1).max(10).default(3),
