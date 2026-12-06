@@ -1,13 +1,21 @@
 import { z } from 'zod';
 import type { CandidateProfile, JobLanguage } from '../config/profile.js';
 import { callGeminiJson } from './llmClient.js';
-import { buildMatchPrompt } from './prompt.js';
+import { buildBatchMatchPrompt, buildMatchPrompt } from './prompt.js';
 
 export const MatchResultSchema = z.object({
   score: z.number().int().min(0).max(100),
   matchedSkills: z.array(z.string()),
   missingSkills: z.array(z.string()),
-  reason: z.string().max(300),
+  reason: z.string().transform((s) => s.slice(0, 300)),
+});
+
+export const BatchMatchResultSchema = z.object({
+  results: z.array(
+    MatchResultSchema.extend({
+      jobId: z.coerce.number().int(),
+    })
+  ),
 });
 
 export type MatchResult = z.infer<typeof MatchResultSchema>;
@@ -202,10 +210,12 @@ export function checkStackCompatibility(job: JobInput): {
   return { compatible: true };
 }
 
-export async function evaluateJobMatch(
-  profile: CandidateProfile,
-  job: JobInput
-): Promise<MatchResult> {
+/**
+ * Executa apenas os pré-filtros determinísticos locais (stack incompatível e elegibilidade de Júnior).
+ * Retorna um MatchResult pronto para descarte quando a vaga for reprovada localmente (0 chamadas à IA),
+ * ou `null` quando a vaga deve seguir para avaliação na LLM.
+ */
+export function evaluatePreFilters(job: JobInput): MatchResult | null {
   const stackCheck = checkStackCompatibility(job);
   if (!stackCheck.compatible) {
     return {
@@ -228,6 +238,64 @@ export async function evaluateJobMatch(
     };
   }
 
+  return null;
+}
+
+export async function evaluateJobMatch(
+  profile: CandidateProfile,
+  job: JobInput
+): Promise<MatchResult> {
+  const preFiltered = evaluatePreFilters(job);
+  if (preFiltered) return preFiltered;
+
   const prompt = buildMatchPrompt(profile, job);
   return callGeminiJson(prompt, MatchResultSchema, 1);
+}
+
+/**
+ * Avalia um lote de vagas em uma única chamada HTTP à LLM (Batch Matching),
+ * multiplicando em até ~8-10x o rendimento da cota diária de requisições (RPD).
+ */
+export async function evaluateJobMatchBatch(
+  profile: CandidateProfile,
+  jobs: Array<JobInput & { id: number }>
+): Promise<Map<number, MatchResult>> {
+  const resultMap = new Map<number, MatchResult>();
+  if (jobs.length === 0) return resultMap;
+
+  const toLlm: Array<JobInput & { id: number }> = [];
+  for (const job of jobs) {
+    const preFiltered = evaluatePreFilters(job);
+    if (preFiltered) {
+      resultMap.set(job.id, preFiltered);
+    } else {
+      toLlm.push(job);
+    }
+  }
+
+  if (toLlm.length === 0) return resultMap;
+
+  if (toLlm.length === 1) {
+    const single = toLlm[0]!;
+    const match = await evaluateJobMatch(profile, single);
+    resultMap.set(single.id, match);
+    return resultMap;
+  }
+
+  const prompt = buildBatchMatchPrompt(profile, toLlm);
+  const batchResponse = await callGeminiJson(prompt, BatchMatchResultSchema, 1);
+  const validIds = new Set(toLlm.map((j) => j.id));
+
+  for (const item of batchResponse.results) {
+    if (validIds.has(item.jobId)) {
+      resultMap.set(item.jobId, {
+        score: item.score,
+        matchedSkills: item.matchedSkills,
+        missingSkills: item.missingSkills,
+        reason: item.reason,
+      });
+    }
+  }
+
+  return resultMap;
 }

@@ -1,6 +1,14 @@
 import 'dotenv/config';
 import { z } from 'zod';
 
+const optionalNonEmptyString = z
+  .string()
+  .optional()
+  .transform((v) => {
+    const trimmed = v?.trim();
+    return trimmed && trimmed.length > 0 ? trimmed : undefined;
+  });
+
 const EnvSchema = z.object({
   LLM_API_KEY: z.string().min(1, 'LLM_API_KEY é obrigatória no .env'),
   LLM_MODEL: z.string().default('gemini-3.8-flash'),
@@ -9,7 +17,13 @@ const EnvSchema = z.object({
     .string()
     .default('gemini-3.5-flash,gemini-3.5-flash-lite')
     .transform((v) => v.split(',').map((m) => m.trim()).filter(Boolean)),
+  /** Provedor reserva OpenAI-compatible (ex.: Groq, OpenRouter, Ollama) usado quando a cota do Gemini esgota. */
+  FALLBACK_LLM_BASE_URL: optionalNonEmptyString,
+  FALLBACK_LLM_API_KEY: optionalNonEmptyString,
+  FALLBACK_LLM_MODEL: optionalNonEmptyString,
   LLM_TIMEOUT_MS: z.coerce.number().int().min(5_000).max(300_000).default(45_000),
+  /** Quantidade máxima de vagas avaliadas por chamada de LLM (Batch Matching). */
+  MATCH_BATCH_SIZE: z.coerce.number().int().min(1).max(15).default(8),
   MATCH_THRESHOLD: z.coerce.number().int().min(0).max(100).default(75),
   MAX_DAILY_APPLIES: z.coerce.number().int().min(1).max(100).default(20),
   MAX_JOBS_PER_RUN: z.coerce.number().int().min(1).max(200).default(40),

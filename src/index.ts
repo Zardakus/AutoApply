@@ -13,7 +13,12 @@ import {
 import { pauseBetweenJobs } from './browser/humanize.js';
 import { collectEasyApplyJobs } from './collector/linkedinCollector.js';
 import { LlmDailyQuotaError } from './matcher/llmClient.js';
-import { evaluateJobMatch } from './matcher/matchService.js';
+import {
+  evaluateJobMatch,
+  evaluateJobMatchBatch,
+  evaluatePreFilters,
+  type MatchResult,
+} from './matcher/matchService.js';
 import { AccountBlockedError, runEasyApplyForJob, SelectorFailureError } from './applier/easyApplyRunner.js';
 import { isShutdownRequested, requestShutdown } from './runtime/shutdown.js';
 
@@ -77,37 +82,12 @@ async function main(): Promise<void> {
         shouldStop: isShutdownRequested,
       });
 
-      // Estágio 2: Triagem por Match (LLM + Zod). Falha numa vaga não derruba o run:
-      // ela continua "discovered" e é reavaliada no próximo run.
-      const discoveredJobs = repo.listJobsByStatus('discovered', env.MAX_JOBS_PER_RUN);
-      let consecutiveLlmFailures = 0;
-      for (const job of discoveredJobs) {
-        if (isShutdownRequested()) break;
+      // Estágio 2: Triagem por Match (Pré-filtros locais + Batch Matching na LLM + Zod).
+      // Falha numa vaga/lote não derruba o run: vagas não avaliadas seguem "discovered" para o próximo run.
+      const matchFetchLimit = Math.max(env.MAX_JOBS_PER_RUN, env.MATCH_BATCH_SIZE * 5);
+      const discoveredJobs = repo.listJobsByStatus('discovered', matchFetchLimit);
 
-        let match;
-        try {
-          match = await evaluateJobMatch(profile, job);
-          consecutiveLlmFailures = 0;
-        } catch (err) {
-          if (err instanceof LlmDailyQuotaError) {
-            console.warn(
-              `[matcher] ${err.message} A vaga ${job.title} (${job.company}) segue "discovered"; pulando o restante da triagem para iniciar os envios da fila.`
-            );
-            break;
-          }
-          consecutiveLlmFailures++;
-          console.warn(
-            `[matcher] Falha ao avaliar ${job.title} (${job.company}): ${errorMessageOf(err)}. A vaga segue "discovered".`
-          );
-          if (consecutiveLlmFailures >= MAX_CONSECUTIVE_LLM_FAILURES) {
-            console.error(
-              `[matcher] ${consecutiveLlmFailures} falhas seguidas da LLM; pulando o restante da triagem neste run.`
-            );
-            break;
-          }
-          continue;
-        }
-
+      const persistMatch = (job: (typeof discoveredJobs)[number], match: MatchResult, tag = 'matcher') => {
         const nextStatus = match.score >= env.MATCH_THRESHOLD ? 'queued' : 'skipped_low_match';
         repo.saveMatchResult(job.id, {
           score: match.score,
@@ -117,7 +97,83 @@ async function main(): Promise<void> {
           status: nextStatus,
         });
         if (nextStatus === 'skipped_low_match') counters.skipped++;
-        console.log(`[matcher] ${job.title} (${job.company}) -> score ${match.score} [${nextStatus}]`);
+        console.log(`[${tag}] ${job.title} (${job.company}) -> score ${match.score} [${nextStatus}]`);
+      };
+
+      // 2A. Pré-filtros determinísticos locais (0 chamadas à IA)
+      const jobsForLlm: typeof discoveredJobs = [];
+      for (const job of discoveredJobs) {
+        const preFiltered = evaluatePreFilters(job);
+        if (preFiltered) {
+          persistMatch(job, preFiltered, 'pre-filter');
+        } else {
+          jobsForLlm.push(job);
+        }
+      }
+
+      // 2B. Avaliação em lotes (Batch Matching) para multiplicar o rendimento da cota diária (RPD)
+      let consecutiveLlmFailures = 0;
+      let stopMatching = false;
+
+      for (let i = 0; i < jobsForLlm.length && !stopMatching; i += env.MATCH_BATCH_SIZE) {
+        if (isShutdownRequested()) break;
+        const batch = jobsForLlm.slice(i, i + env.MATCH_BATCH_SIZE);
+        console.log(`[matcher] Avaliando lote de ${batch.length} vaga(s) em 1 chamada à LLM...`);
+
+        let batchResults: Map<number, MatchResult> | null = null;
+        try {
+          batchResults = await evaluateJobMatchBatch(profile, batch);
+          consecutiveLlmFailures = 0;
+        } catch (err) {
+          if (err instanceof LlmDailyQuotaError) {
+            console.warn(
+              `[matcher] ${err.message} Pulando o restante da triagem (${jobsForLlm.length - i} vaga(s) seguem "discovered") para iniciar os envios da fila.`
+            );
+            break;
+          }
+          console.warn(
+            `[matcher] Falha no lote (${batch.length} vagas): ${errorMessageOf(err)}. Tentando avaliação individual como fallback...`
+          );
+        }
+
+        const missingInBatch: typeof batch = [];
+        for (const job of batch) {
+          const match = batchResults?.get(job.id);
+          if (match) {
+            persistMatch(job, match);
+          } else {
+            missingInBatch.push(job);
+          }
+        }
+
+        // Fallback individual caso o lote tenha falhado ou omitido algum jobId
+        for (const job of missingInBatch) {
+          if (isShutdownRequested()) break;
+          try {
+            const match = await evaluateJobMatch(profile, job);
+            consecutiveLlmFailures = 0;
+            persistMatch(job, match);
+          } catch (err) {
+            if (err instanceof LlmDailyQuotaError) {
+              console.warn(
+                `[matcher] ${err.message} A vaga ${job.title} (${job.company}) segue "discovered"; pulando o restante da triagem para iniciar os envios da fila.`
+              );
+              stopMatching = true;
+              break;
+            }
+            consecutiveLlmFailures++;
+            console.warn(
+              `[matcher] Falha ao avaliar ${job.title} (${job.company}): ${errorMessageOf(err)}. A vaga segue "discovered".`
+            );
+            if (consecutiveLlmFailures >= MAX_CONSECUTIVE_LLM_FAILURES) {
+              console.error(
+                `[matcher] ${consecutiveLlmFailures} falhas seguidas da LLM; pulando o restante da triagem neste run.`
+              );
+              stopMatching = true;
+              break;
+            }
+          }
+        }
       }
     }
 
