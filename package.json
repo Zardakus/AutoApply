@@ -7,6 +7,7 @@
     "login": "tsx src/cli/login.ts",
     "run:dry": "tsx src/index.ts --mode=dry",
     "run:auto": "tsx src/index.ts --mode=auto",
+    "radar": "tsx src/index.ts --mode=radar",
     "retry:review": "tsx src/index.ts --mode=retry_review",
     "dashboard": "tsx src/cli/dashboard.ts --open",
     "schedule:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/register-scheduled-task.ps1",

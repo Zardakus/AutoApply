@@ -3,6 +3,8 @@ export interface SearchQueryConfig {
   keywords: string;
   location: string;
   remoteOnly?: boolean;
+  /** Quando false, remove f_AL=true para coletar vagas com candidatura externa (Greenhouse, Lever, Gupy, etc.). */
+  easyApplyOnly?: boolean;
   /** Filtro de tempo do LinkedIn em segundos (ex: r86400 = 24h, r604800 = 7 dias, r2592000 = 30 dias) */
   timePostedSeconds?: number;
 }
@@ -80,13 +82,54 @@ export const SEARCH_QUERIES: SearchQueryConfig[] = [
   },
 ];
 
+/**
+ * Buscas para o Radar de Vagas Externas (sem filtro Easy Apply):
+ * captura vagas hospedadas em Greenhouse, Lever, Gupy, Ashby, Workday e portais próprios.
+ */
+export const EXTERNAL_SEARCH_QUERIES: SearchQueryConfig[] = [
+  {
+    name: 'external-dotnet-csharp-remoto-7d',
+    keywords: 'Desenvolvedor .NET C#',
+    location: 'Brasil',
+    remoteOnly: true,
+    easyApplyOnly: false,
+    timePostedSeconds: 604800,
+  },
+  {
+    name: 'external-dotnet-engineer-english-7d',
+    keywords: '".NET Developer" OR "C# Developer" OR ".NET Engineer"',
+    location: 'Brasil',
+    remoteOnly: true,
+    easyApplyOnly: false,
+    timePostedSeconds: 604800,
+  },
+  {
+    name: 'external-dotnet-backend-30d',
+    keywords: '".NET" Backend OR "ASP.NET Core"',
+    location: 'Brasil',
+    remoteOnly: true,
+    easyApplyOnly: false,
+    timePostedSeconds: 2592000,
+  },
+  {
+    name: 'external-dotnet-latam-usd-30d',
+    keywords: '(".NET" OR "C#") AND ("LATAM" OR "USD" OR "International" OR "Remote")',
+    location: 'Brasil',
+    remoteOnly: true,
+    easyApplyOnly: false,
+    timePostedSeconds: 2592000,
+  },
+];
+
 export function buildLinkedInSearchUrl(query: SearchQueryConfig, pageIndex = 0): string {
   const params = new URLSearchParams({
     keywords: query.keywords,
     location: query.location,
-    f_AL: 'true', // Easy Apply somente
     start: String(pageIndex * 25),
   });
+  if (query.easyApplyOnly !== false) {
+    params.set('f_AL', 'true'); // Easy Apply somente
+  }
   if (query.remoteOnly) {
     params.set('f_WT', '2'); // Remoto
   }

@@ -1,7 +1,7 @@
 import type { BrowserContext } from 'playwright';
 import { getEnv } from './config/env.js';
 import { loadProfile } from './config/profile.js';
-import { SEARCH_QUERIES } from './config/searchQueries.js';
+import { EXTERNAL_SEARCH_QUERIES, SEARCH_QUERIES } from './config/searchQueries.js';
 import { closeDb } from './db/client.js';
 import { JobRepository, type RunMode, type RunStatus } from './db/jobRepository.js';
 import {
@@ -28,7 +28,7 @@ const MAX_CONSECUTIVE_LLM_FAILURES = 3;
 function parseMode(): RunMode {
   const arg = process.argv.find((a) => a.startsWith('--mode='));
   const value = arg?.split('=')[1];
-  if (value === 'dry' || value === 'auto' || value === 'retry_review') {
+  if (value === 'dry' || value === 'auto' || value === 'retry_review' || value === 'radar') {
     return value;
   }
   return 'dry';
@@ -74,18 +74,22 @@ async function main(): Promise<void> {
 
     // Estágio 1: Coleta (exceto retry_review)
     if (mode !== 'retry_review') {
+      const isRadar = mode === 'radar';
+      const collectMode = isRadar ? 'external' : 'easy_apply';
+
       counters.discovered = await collectEasyApplyJobs(context, repo, {
-        queries: SEARCH_QUERIES,
+        queries: isRadar ? EXTERNAL_SEARCH_QUERIES : SEARCH_QUERIES,
         maxJobsPerRun: env.MAX_JOBS_PER_RUN,
         maxPagesPerQuery: env.MAX_PAGES_PER_QUERY,
         runId,
+        collectMode,
         shouldStop: isShutdownRequested,
       });
 
       // Estágio 2: Triagem por Match (Pré-filtros locais + Batch Matching na LLM + Zod).
       // Falha numa vaga/lote não derruba o run: vagas não avaliadas seguem "discovered" para o próximo run.
       const matchFetchLimit = Math.max(env.MAX_JOBS_PER_RUN, env.MATCH_BATCH_SIZE * 5);
-      const discoveredJobs = repo.listJobsByStatus('discovered', matchFetchLimit);
+      const discoveredJobs = repo.listJobsByStatus('discovered', matchFetchLimit, collectMode);
 
       const persistMatch = (job: (typeof discoveredJobs)[number], match: MatchResult, tag = 'matcher') => {
         const nextStatus = match.score >= env.MATCH_THRESHOLD ? 'queued' : 'skipped_low_match';
@@ -177,52 +181,59 @@ async function main(): Promise<void> {
       }
     }
 
-    // Estágio 3: Envio automático / Dry-Run com checagem de cota por vaga
-    const targetStatus = mode === 'retry_review' ? 'needs_review' : 'queued';
-    const queue = repo.listJobsByStatus(targetStatus, env.MAX_JOBS_PER_RUN);
-    let consecutiveSelectorErrors = 0;
+    // Estágio 3: Envio automático / Dry-Run apenas para vagas Easy Apply (modo 'radar' alimenta o Dashboard e o futuro Passo 2)
+    if (mode !== 'radar') {
+      const targetStatus = mode === 'retry_review' ? 'needs_review' : 'queued';
+      const queue = repo.listJobsByStatus(targetStatus, env.MAX_JOBS_PER_RUN, 'easy_apply');
+      let consecutiveSelectorErrors = 0;
 
-    for (const job of queue) {
-      if (isShutdownRequested()) break;
+      for (const job of queue) {
+        if (isShutdownRequested()) break;
 
-      if (mode !== 'dry') {
-        const appliedLast24h = repo.countAppliedLast24h();
-        if (appliedLast24h >= env.MAX_DAILY_APPLIES) {
-          console.log(`[quota] Limite de ${env.MAX_DAILY_APPLIES} candidaturas nas últimas 24h atingido.`);
-          break;
-        }
-      }
-
-      try {
-        const outcome = await runEasyApplyForJob(context, repo, profile, job, {
-          dryRun: mode === 'dry',
-          runId,
-        });
-        consecutiveSelectorErrors = 0;
-
-        if (outcome === 'applied') counters.applied++;
-        if (outcome === 'needs_review') counters.needsReview++;
-        if (outcome === 'failed') counters.failed++;
-
-        console.log(`[applier] ${job.title} (${job.company}) -> ${outcome}`);
-      } catch (err) {
-        if (err instanceof SelectorFailureError) {
-          counters.failed++;
-          consecutiveSelectorErrors++;
-          if (consecutiveSelectorErrors >= env.MAX_CONSECUTIVE_SELECTOR_ERRORS) {
-            finalStatus = 'aborted_selector_error';
-            errorMessage = `${consecutiveSelectorErrors} falhas consecutivas de seletor DOM.`;
-            console.error(`[circuit-breaker] ${errorMessage}`);
+        if (mode !== 'dry') {
+          const appliedLast24h = repo.countAppliedLast24h();
+          if (appliedLast24h >= env.MAX_DAILY_APPLIES) {
+            console.log(`[quota] Limite de ${env.MAX_DAILY_APPLIES} candidaturas nas últimas 24h atingido.`);
             break;
           }
-        } else {
-          throw err;
+        }
+
+        try {
+          const outcome = await runEasyApplyForJob(context, repo, profile, job, {
+            dryRun: mode === 'dry',
+            runId,
+          });
+          consecutiveSelectorErrors = 0;
+
+          if (outcome === 'applied') counters.applied++;
+          if (outcome === 'needs_review') counters.needsReview++;
+          if (outcome === 'failed') counters.failed++;
+
+          console.log(`[applier] ${job.title} (${job.company}) -> ${outcome}`);
+        } catch (err) {
+          if (err instanceof SelectorFailureError) {
+            counters.failed++;
+            consecutiveSelectorErrors++;
+            if (consecutiveSelectorErrors >= env.MAX_CONSECUTIVE_SELECTOR_ERRORS) {
+              finalStatus = 'aborted_selector_error';
+              errorMessage = `${consecutiveSelectorErrors} falhas consecutivas de seletor DOM.`;
+              console.error(`[circuit-breaker] ${errorMessage}`);
+              break;
+            }
+          } else {
+            throw err;
+          }
+        }
+
+        if (!isShutdownRequested()) {
+          await pauseBetweenJobs();
         }
       }
-
-      if (!isShutdownRequested()) {
-        await pauseBetweenJobs();
-      }
+    } else {
+      const externalQueued = repo.listJobsByStatus('queued', 200, 'external').length;
+      console.log(
+        `[radar] Radar Externo concluído! Total de vagas externas aprovadas prontas no Dashboard: ${externalQueued}.`
+      );
     }
   } catch (err) {
     if (err instanceof SecurityAbortError) {

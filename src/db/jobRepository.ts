@@ -1,6 +1,15 @@
 import { getDb } from './client.js';
 
-export type RunMode = 'auto' | 'dry' | 'retry_review';
+export type RunMode = 'auto' | 'dry' | 'retry_review' | 'radar';
+export type ApplyType = 'easy_apply' | 'external';
+export type AtsPlatform =
+  | 'greenhouse'
+  | 'lever'
+  | 'gupy'
+  | 'ashby'
+  | 'workday'
+  | 'smartrecruiters'
+  | 'other';
 export type RunStatus =
   | 'running'
   | 'completed'
@@ -57,6 +66,9 @@ export interface DashboardJobRecord {
   missing_skills_json: string | null;
   screenshot_path: string | null;
   last_error: string | null;
+  apply_type: ApplyType;
+  external_apply_url: string | null;
+  ats_platform: AtsPlatform | null;
   discovered_at: string;
   applied_at: string | null;
   updated_at: string;
@@ -77,6 +89,9 @@ export interface JobRecord {
   status: JobStatus;
   match_score: number | null;
   match_reason: string | null;
+  apply_type: ApplyType;
+  external_apply_url: string | null;
+  ats_platform: AtsPlatform | null;
 }
 
 export class JobRepository {
@@ -153,13 +168,16 @@ export class JobRepository {
     url: string;
     description: string;
     status?: 'discovered' | 'already_applied' | 'expired';
+    applyType?: ApplyType;
+    externalApplyUrl?: string | null;
+    atsPlatform?: AtsPlatform | null;
     runId: number;
   }): number | null {
     const result = this.db
       .prepare(
         `INSERT OR IGNORE INTO jobs
-         (linkedin_job_id, title, company, location, url, description, status, discovered_run_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+         (linkedin_job_id, title, company, location, url, description, status, apply_type, external_apply_url, ats_platform, discovered_run_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         input.linkedinJobId,
@@ -169,16 +187,32 @@ export class JobRepository {
         input.url,
         input.description,
         input.status ?? 'discovered',
+        input.applyType ?? 'easy_apply',
+        input.externalApplyUrl ?? null,
+        input.atsPlatform ?? null,
         input.runId
       );
     return result.changes > 0 ? Number(result.lastInsertRowid) : null;
   }
 
-  listJobsByStatus(status: JobStatus, limit: number): JobRecord[] {
+  listJobsByStatus(status: JobStatus, limit: number, applyType?: ApplyType): JobRecord[] {
     const order = status === 'queued' ? 'DESC' : 'ASC';
+    if (applyType) {
+      return this.db
+        .prepare(
+          `SELECT id, linkedin_job_id, title, company, location, url, description, status, match_score, match_reason,
+                  COALESCE(apply_type, 'easy_apply') AS apply_type, external_apply_url, ats_platform
+           FROM jobs
+           WHERE status = ? AND COALESCE(apply_type, 'easy_apply') = ?
+           ORDER BY id ${order}
+           LIMIT ?`
+        )
+        .all(status, applyType, limit) as JobRecord[];
+    }
     return this.db
       .prepare(
-        `SELECT id, linkedin_job_id, title, company, location, url, description, status, match_score, match_reason
+        `SELECT id, linkedin_job_id, title, company, location, url, description, status, match_score, match_reason,
+                COALESCE(apply_type, 'easy_apply') AS apply_type, external_apply_url, ats_platform
          FROM jobs
          WHERE status = ?
          ORDER BY id ${order}
@@ -250,6 +284,9 @@ export class JobRepository {
            missing_skills_json,
            screenshot_path,
            last_error,
+           COALESCE(apply_type, 'easy_apply') AS apply_type,
+           external_apply_url,
+           ats_platform,
            discovered_at,
            applied_at,
            updated_at,
@@ -296,6 +333,33 @@ export class JobRepository {
          WHERE id = ?`
       )
       .run(followUpStatus, followUpNotes, jobId);
+  }
+
+  markManualApplied(jobId: number, notes?: string | null): void {
+    this.db
+      .prepare(
+        `UPDATE jobs
+         SET status = 'applied',
+             applied_at = COALESCE(applied_at, datetime('now')),
+             follow_up_status = COALESCE(follow_up_status, 'watching'),
+             follow_up_notes = COALESCE(?, follow_up_notes),
+             follow_up_updated_at = datetime('now'),
+             last_error = NULL
+         WHERE id = ?`
+      )
+      .run(notes ?? null, jobId);
+  }
+
+  dismissExternalJob(jobId: number): void {
+    this.db
+      .prepare(
+        `UPDATE jobs
+         SET status = 'skipped_low_match',
+             follow_up_status = 'archived',
+             follow_up_updated_at = datetime('now')
+         WHERE id = ?`
+      )
+      .run(jobId);
   }
 
   markJobOutcome(

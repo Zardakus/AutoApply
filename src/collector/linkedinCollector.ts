@@ -3,7 +3,12 @@ import { assertHealthySession } from '../browser/session.js';
 import { detectJobPageState } from '../browser/jobState.js';
 import { gentleScroll, randomInt, sleep } from '../browser/humanize.js';
 import { buildLinkedInSearchUrl, type SearchQueryConfig } from '../config/searchQueries.js';
-import type { JobRepository } from '../db/jobRepository.js';
+import type { ApplyType, AtsPlatform, JobRepository } from '../db/jobRepository.js';
+import {
+  classifyAtsPlatform,
+  extractAtsUrlFromDescription,
+  normalizeExternalApplyUrl,
+} from './atsClassifier.js';
 
 /** Interface nova de busca (/jobs/search-results/, SDUI): o ID da vaga vem no componentkey do card. */
 const SEMANTIC_CARD_KEY_PREFIX = 'job-card-component-ref-';
@@ -24,6 +29,8 @@ export interface CollectOptions {
   maxJobsPerRun: number;
   maxPagesPerQuery: number;
   runId: number;
+  /** 'easy_apply' (padrão) coleta apenas Easy Apply; 'external' coleta apenas vagas com candidatura externa. */
+  collectMode?: ApplyType;
   /** Interrompe a coleta entre cards/páginas (ex.: Ctrl+C). */
   shouldStop?: () => boolean;
 }
@@ -115,6 +122,14 @@ export async function collectEasyApplyJobs(
         const extracted = await extractJobDetails(page, jobId);
         if (!extracted) continue;
 
+        const targetMode = options.collectMode ?? 'easy_apply';
+        if (targetMode === 'external' && extracted.applyType !== 'external') {
+          continue;
+        }
+        if (targetMode === 'easy_apply' && extracted.applyType === 'external') {
+          continue;
+        }
+
         const insertedId = repo.insertDiscoveredJob({
           ...extracted,
           runId: options.runId,
@@ -122,7 +137,13 @@ export async function collectEasyApplyJobs(
 
         if (insertedId && extracted.status === 'discovered') {
           discoveredCount++;
-          console.log(`[collector] + (${discoveredCount}/${options.maxJobsPerRun}) ${extracted.title} — ${extracted.company}`);
+          const tag =
+            extracted.applyType === 'external'
+              ? ` [externa:${extracted.atsPlatform ?? 'other'}]`
+              : '';
+          console.log(
+            `[collector] + (${discoveredCount}/${options.maxJobsPerRun})${tag} ${extracted.title} — ${extracted.company}`
+          );
         } else if (insertedId) {
           console.log(`[collector] ~ (${extracted.status}) ${extracted.title} — ${extracted.company}`);
         }
@@ -176,6 +197,9 @@ async function extractJobDetails(
   url: string;
   description: string;
   status: 'discovered' | 'already_applied' | 'expired';
+  applyType: ApplyType;
+  externalApplyUrl: string | null;
+  atsPlatform: AtsPlatform | null;
 } | null> {
   await page
     .locator(
@@ -193,6 +217,8 @@ async function extractJobDetails(
   const status: 'discovered' | 'already_applied' | 'expired' =
     pageState === 'open' ? 'discovered' : pageState;
 
+  const channel = await detectApplyChannel(page, fields.description);
+
   return {
     linkedinJobId,
     title: fields.title,
@@ -201,6 +227,71 @@ async function extractJobDetails(
     url: `https://www.linkedin.com/jobs/view/${linkedinJobId}/`,
     description: fields.description,
     status,
+    applyType: channel.applyType,
+    externalApplyUrl: channel.externalApplyUrl,
+    atsPlatform: channel.atsPlatform,
+  };
+}
+
+/**
+ * Identifica no painel da vaga se o botão é Easy Apply ou Candidatura Externa,
+ * tentando extrair o link externo real e classificar o ATS (Greenhouse, Lever, Gupy, etc.).
+ */
+async function detectApplyChannel(
+  page: Page,
+  description: string
+): Promise<{
+  applyType: ApplyType;
+  externalApplyUrl: string | null;
+  atsPlatform: AtsPlatform | null;
+}> {
+  const easyApplyCount = await page
+    .locator(
+      'button[aria-label*="Easy Apply" i]:visible, button[aria-label*="candidatura simplificada" i]:visible, button:has-text("Candidatura simplificada"):visible, button:has-text("Easy Apply"):visible'
+    )
+    .count()
+    .catch(() => 0);
+
+  if (easyApplyCount > 0) {
+    return { applyType: 'easy_apply', externalApplyUrl: null, atsPlatform: null };
+  }
+
+  const externalHref = await page
+    .evaluate((detailsSelector) => {
+      const root =
+        document.querySelector(detailsSelector) ??
+        document.querySelector('.jobs-unified-top-card') ??
+        document.querySelector('main') ??
+        document.body;
+      const anchors = Array.from(root.querySelectorAll<HTMLAnchorElement>('a[href]'));
+      for (const a of anchors) {
+        const label = `${a.getAttribute('aria-label') ?? ''} ${a.innerText ?? ''}`.toLowerCase();
+        const href = a.getAttribute('href') ?? '';
+        const isApplyLink =
+          label.includes('candidatar') ||
+          label.includes('apply') ||
+          href.includes('offsiteApply') ||
+          href.includes('externalApply') ||
+          /greenhouse\.io|lever\.co|gupy\.io|ashbyhq\.com|myworkdayjobs\.com|smartrecruiters\.com/i.test(
+            href
+          );
+        if (isApplyLink && !label.includes('simplificada') && !label.includes('easy apply')) {
+          return a.href || href;
+        }
+      }
+      return null;
+    }, SEMANTIC_DETAILS_SELECTOR)
+    .catch(() => null);
+
+  const normalizedHref = normalizeExternalApplyUrl(externalHref);
+  const descAtsUrl = extractAtsUrlFromDescription(description);
+  const externalApplyUrl = normalizedHref ?? descAtsUrl;
+  const atsPlatform = classifyAtsPlatform(externalApplyUrl, description);
+
+  return {
+    applyType: 'external',
+    externalApplyUrl,
+    atsPlatform,
   };
 }
 

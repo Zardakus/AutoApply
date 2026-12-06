@@ -243,6 +243,35 @@ function renderHtml(): string {
     .badge-offer { background: rgba(34, 197, 94, 0.25); color: #4ade80; }
     .badge-rejected { background: rgba(239, 68, 68, 0.2); color: #f87171; }
     .badge-archived { background: rgba(148, 163, 184, 0.2); color: #cbd5e1; }
+    .badge-ats-greenhouse { background: rgba(34, 197, 94, 0.18); color: #86efac; border: 1px solid rgba(34, 197, 94, 0.35); }
+    .badge-ats-lever { background: rgba(56, 189, 248, 0.18); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.35); }
+    .badge-ats-gupy { background: rgba(99, 102, 241, 0.22); color: #a5b4fc; border: 1px solid rgba(99, 102, 241, 0.4); }
+    .badge-ats-ashby { background: rgba(168, 85, 247, 0.2); color: #d8b4fe; border: 1px solid rgba(168, 85, 247, 0.35); }
+    .badge-ats-workday { background: rgba(245, 158, 11, 0.18); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.35); }
+    .badge-ats-smartrecruiters { background: rgba(20, 184, 166, 0.18); color: #5eead4; border: 1px solid rgba(20, 184, 166, 0.35); }
+    .badge-ats-other { background: rgba(148, 163, 184, 0.16); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.3); }
+    .external-banner {
+      background: linear-gradient(135deg, rgba(56, 189, 248, 0.12), rgba(168, 85, 247, 0.12));
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      border-radius: 10px;
+      padding: 14px 16px;
+      margin-bottom: 18px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .btn-green {
+      background: var(--green);
+      color: #052e16;
+    }
+    .btn-danger {
+      background: rgba(239, 68, 68, 0.18);
+      color: #fca5a5;
+      border: 1px solid rgba(239, 68, 68, 0.35);
+    }
+    .btn-danger:hover { background: rgba(239, 68, 68, 0.28); }
     .detail-pane {
       background: var(--surface);
       border: 1px solid var(--border);
@@ -399,10 +428,26 @@ function renderHtml(): string {
       />
       <select id="statusFilter" class="select-input" onchange="renderList()">
         <option value="applied" selected>✅ Somente Enviadas (applied)</option>
+        <option value="RADAR_EXTERNAL">🌐 Radar Externas (Prontas p/ Aplicar)</option>
         <option value="needs_review">⚠️ Precisa de Revisão (needs_review)</option>
         <option value="queued">⏳ Na Fila (queued)</option>
         <option value="skipped_low_match">⏭️ Ignoradas Score Baixo</option>
         <option value="ALL">📂 Todos os Status da Automação</option>
+      </select>
+      <select id="applyTypeFilter" class="select-input" onchange="renderList()">
+        <option value="ALL" selected>🔀 Origem: Todas</option>
+        <option value="easy_apply">⚡ LinkedIn Easy Apply</option>
+        <option value="external">🌐 Candidatura Externa</option>
+      </select>
+      <select id="atsFilter" class="select-input" onchange="renderList()">
+        <option value="ALL" selected>🏷️ ATS: Todas</option>
+        <option value="greenhouse">🌱 Greenhouse</option>
+        <option value="lever">⚙️ Lever</option>
+        <option value="gupy">🔷 Gupy</option>
+        <option value="ashby">🧩 Ashby</option>
+        <option value="workday">🏢 Workday</option>
+        <option value="smartrecruiters">🔹 SmartRecruiters</option>
+        <option value="other">🔗 Outros Portais</option>
       </select>
       <select id="followUpFilter" class="select-input" onchange="renderList()">
         <option value="ALL" selected>📌 Todos os Acompanhamentos</option>
@@ -444,6 +489,16 @@ function renderHtml(): string {
       skipped_low_match: 'Score baixo',
       expired: 'Expirada',
       failed: 'Falhou'
+    };
+
+    const ATS_LABELS = {
+      greenhouse: '🌱 Greenhouse',
+      lever: '⚙️ Lever',
+      gupy: '🔷 Gupy',
+      ashby: '🧩 Ashby',
+      workday: '🏢 Workday',
+      smartrecruiters: '🔹 SmartRecruiters',
+      other: '🔗 Portal Externo'
     };
 
     let allJobs = [];
@@ -490,41 +545,48 @@ function renderHtml(): string {
       renderList();
     }
 
-    function setQuickFilter(status, followUp) {
+    function setQuickFilter(status, followUp, applyType = 'ALL', ats = 'ALL') {
       document.getElementById('statusFilter').value = status;
       document.getElementById('followUpFilter').value = followUp;
+      document.getElementById('applyTypeFilter').value = applyType;
+      document.getElementById('atsFilter').value = ats;
       renderList();
     }
 
     function renderStats() {
       const applied = allJobs.filter(j => j.status === 'applied');
+      const radarExternal = allJobs.filter(j => j.status === 'queued' && j.apply_type === 'external');
       const counts = {
         totalApplied: applied.length,
+        radarExternal: radarExternal.length,
         watching: applied.filter(j => j.follow_up_status === 'watching').length,
         email_received: applied.filter(j => j.follow_up_status === 'email_received').length,
         interview: applied.filter(j => j.follow_up_status === 'interview').length,
-        offer: applied.filter(j => j.follow_up_status === 'offer').length,
         needsReview: allJobs.filter(j => j.status === 'needs_review').length
       };
 
       document.getElementById('statsGrid').innerHTML = \`
-        <div class="stat-card" onclick="setQuickFilter('applied', 'ALL')">
+        <div class="stat-card" onclick="setQuickFilter('applied', 'ALL', 'ALL', 'ALL')">
           <div class="stat-label">✅ Total Enviadas</div>
           <div class="stat-value" style="color: var(--green)">\${counts.totalApplied}</div>
         </div>
-        <div class="stat-card" onclick="setQuickFilter('applied', 'watching')">
+        <div class="stat-card" onclick="setQuickFilter('RADAR_EXTERNAL', 'ALL', 'external', 'ALL')">
+          <div class="stat-label">🌐 Radar Externas (Prontas)</div>
+          <div class="stat-value" style="color: #38bdf8">\${counts.radarExternal}</div>
+        </div>
+        <div class="stat-card" onclick="setQuickFilter('applied', 'watching', 'ALL', 'ALL')">
           <div class="stat-label">👀 Em Observação</div>
           <div class="stat-value" style="color: var(--accent)">\${counts.watching}</div>
         </div>
-        <div class="stat-card" onclick="setQuickFilter('applied', 'email_received')">
+        <div class="stat-card" onclick="setQuickFilter('applied', 'email_received', 'ALL', 'ALL')">
           <div class="stat-label">📩 Recebi E-mail / Contato</div>
           <div class="stat-value" style="color: var(--amber)">\${counts.email_received}</div>
         </div>
-        <div class="stat-card" onclick="setQuickFilter('applied', 'interview')">
+        <div class="stat-card" onclick="setQuickFilter('applied', 'interview', 'ALL', 'ALL')">
           <div class="stat-label">🎯 Entrevista / Teste</div>
           <div class="stat-value" style="color: var(--purple)">\${counts.interview}</div>
         </div>
-        <div class="stat-card" onclick="setQuickFilter('needs_review', 'ALL')">
+        <div class="stat-card" onclick="setQuickFilter('needs_review', 'ALL', 'ALL', 'ALL')">
           <div class="stat-label">⚠️ Revisão Pendente</div>
           <div class="stat-value">\${counts.needsReview}</div>
         </div>
@@ -534,10 +596,19 @@ function renderHtml(): string {
     function getFilteredJobs() {
       const q = document.getElementById('searchInput').value.trim().toLowerCase();
       const statusFilter = document.getElementById('statusFilter').value;
+      const applyTypeFilter = document.getElementById('applyTypeFilter').value;
+      const atsFilter = document.getElementById('atsFilter').value;
       const followUpFilter = document.getElementById('followUpFilter').value;
 
       return allJobs.filter(job => {
-        if (statusFilter !== 'ALL' && job.status !== statusFilter) return false;
+        const jobApplyType = job.apply_type || 'easy_apply';
+        if (statusFilter === 'RADAR_EXTERNAL') {
+          if (job.status !== 'queued' || jobApplyType !== 'external') return false;
+        } else if (statusFilter !== 'ALL' && job.status !== statusFilter) {
+          return false;
+        }
+        if (applyTypeFilter !== 'ALL' && jobApplyType !== applyTypeFilter) return false;
+        if (atsFilter !== 'ALL' && (job.ats_platform || 'other') !== atsFilter) return false;
         if (followUpFilter !== 'ALL' && job.follow_up_status !== followUpFilter) return false;
         if (!q) return true;
         const haystack = [
@@ -546,6 +617,8 @@ function renderHtml(): string {
           job.location,
           job.description,
           job.follow_up_notes,
+          job.ats_platform,
+          job.external_apply_url,
           job.linkedin_job_id
         ].filter(Boolean).join(' ').toLowerCase();
         return haystack.includes(q);
@@ -570,6 +643,11 @@ function renderHtml(): string {
         const activeClass = job.id === selectedJobId ? 'active' : '';
         const fuLabel = FOLLOW_UP_LABELS[job.follow_up_status] || job.follow_up_status;
         const hasNotes = job.follow_up_notes && job.follow_up_notes.trim().length > 0;
+        const isExternal = job.apply_type === 'external';
+        const atsKey = job.ats_platform || 'other';
+        const atsBadge = isExternal
+          ? \`<span class="badge badge-ats-\${escapeHtml(atsKey)}">\${escapeHtml(ATS_LABELS[atsKey] || '🔗 Externa')}</span>\`
+          : '';
         return \`
           <div class="job-card \${activeClass}" onclick="selectJob(\${job.id})">
             <div class="job-card-header">
@@ -578,7 +656,8 @@ function renderHtml(): string {
             </div>
             <div class="job-company">\${escapeHtml(job.company)} \${job.location ? '• ' + escapeHtml(job.location) : ''}</div>
             <div class="job-meta">
-              <span class="badge badge-\${job.follow_up_status}">\${escapeHtml(fuLabel)}</span>
+              \${atsBadge}
+              \${job.status === 'applied' ? \`<span class="badge badge-\${job.follow_up_status}">\${escapeHtml(fuLabel)}</span>\` : \`<span class="badge" style="background:rgba(148,163,184,0.15);color:#cbd5e1;">\${escapeHtml(STATUS_LABELS[job.status] || job.status)}</span>\`}
               <span>🕒 \${formatDate(job.applied_at || job.discovered_at)}</span>
               \${hasNotes ? '<span title="Possui anotação">📝 Nota</span>' : ''}
             </div>
@@ -614,22 +693,43 @@ function renderHtml(): string {
         </tr>
       \`).join('');
 
+      const isExternal = job.apply_type === 'external';
+      const atsKey = job.ats_platform || 'other';
+      const atsLabel = ATS_LABELS[atsKey] || '🔗 Portal Externo';
+      const primaryApplyUrl = (isExternal && job.external_apply_url) ? job.external_apply_url : job.url;
+
       pane.innerHTML = \`
         <div class="detail-header">
           <div>
             <h2 class="detail-title">\${escapeHtml(job.title)}</h2>
             <div class="detail-company">\${escapeHtml(job.company)} \${job.location ? ' — ' + escapeHtml(job.location) : ''}</div>
-            <div style="font-size:0.82rem; color: var(--muted); margin-top:6px;">
-              ID LinkedIn: <code>\${escapeHtml(job.linkedin_job_id)}</code> •
-              Status: <strong>\${escapeHtml(STATUS_LABELS[job.status] || job.status)}</strong> •
-              Enviada em: <strong>\${formatDate(job.applied_at)}</strong>
+            <div style="font-size:0.82rem; color: var(--muted); margin-top:6px; display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+              <span>ID LinkedIn: <code>\${escapeHtml(job.linkedin_job_id)}</code></span>
+              <span>• Status: <strong>\${escapeHtml(STATUS_LABELS[job.status] || job.status)}</strong></span>
+              \${isExternal ? \`<span class="badge badge-ats-\${escapeHtml(atsKey)}">\${escapeHtml(atsLabel)}</span>\` : '<span class="badge" style="background:rgba(56,189,248,0.12);color:#7dd3fc;">⚡ Easy Apply</span>'}
+              <span>• \${job.applied_at ? 'Enviada em: <strong>' + formatDate(job.applied_at) + '</strong>' : 'Descoberta em: <strong>' + formatDate(job.discovered_at) + '</strong>'}</span>
             </div>
           </div>
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            <a class="btn" href="\${escapeHtml(job.url)}" target="_blank" rel="noopener noreferrer">🔗 Abrir no LinkedIn</a>
+            \${isExternal && job.external_apply_url ? \`<a class="btn" href="\${escapeHtml(job.external_apply_url)}" target="_blank" rel="noopener noreferrer">🌐 Abrir Portal Externo</a>\` : ''}
+            <a class="btn \${isExternal && job.external_apply_url ? 'btn-secondary' : ''}" href="\${escapeHtml(job.url)}" target="_blank" rel="noopener noreferrer">🔗 Abrir no LinkedIn</a>
             \${job.screenshot_path ? \`<a class="btn btn-secondary" href="/screenshot?path=\${encodeURIComponent(job.screenshot_path)}" target="_blank">🖼️ Ver Print</a>\` : ''}
           </div>
         </div>
+
+        \${isExternal && job.status === 'queued' ? \`
+          <div class="external-banner">
+            <div>
+              <strong style="font-size:0.95rem;">🌐 Vaga Externa Aprovada no Radar (\${escapeHtml(atsLabel)})</strong>
+              <div style="font-size:0.82rem; color:var(--muted);">Abra o portal para se candidatar em 1 clique e depois marque como enviada para acompanhar retornos.</div>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <a class="btn" href="\${escapeHtml(primaryApplyUrl)}" target="_blank" rel="noopener noreferrer">🚀 Ir para Candidatura</a>
+              <button class="btn btn-green" onclick="markManualApplied(\${job.id})">✅ Já Apliquei</button>
+              <button class="btn btn-danger" onclick="dismissExternal(\${job.id})">🗑️ Descartar</button>
+            </div>
+          </div>
+        \` : ''}
 
         <div class="followup-box">
           <h3>
@@ -688,6 +788,13 @@ function renderHtml(): string {
       \`;
     }
 
+    function showToast(msg) {
+      const toast = document.getElementById('toast');
+      toast.textContent = msg;
+      toast.style.display = 'block';
+      setTimeout(() => { toast.style.display = 'none'; }, 2200);
+    }
+
     async function saveFollowUp(jobId) {
       const follow_up_status = document.getElementById('detailFollowUpStatus').value;
       const follow_up_notes = document.getElementById('detailFollowUpNotes').value;
@@ -699,12 +806,30 @@ function renderHtml(): string {
       });
 
       if (res.ok) {
-        const toast = document.getElementById('toast');
-        toast.style.display = 'block';
-        setTimeout(() => { toast.style.display = 'none'; }, 2200);
+        showToast('Salvo com sucesso!');
         await loadJobs();
       } else {
         alert('Erro ao salvar acompanhamento.');
+      }
+    }
+
+    async function markManualApplied(jobId) {
+      const res = await fetch(\`/api/jobs/\${jobId}/mark-applied\`, { method: 'POST' });
+      if (res.ok) {
+        showToast('✅ Marcada como aplicada (Em observação)!');
+        await loadJobs();
+      } else {
+        alert('Erro ao marcar vaga como aplicada.');
+      }
+    }
+
+    async function dismissExternal(jobId) {
+      const res = await fetch(\`/api/jobs/\${jobId}/dismiss\`, { method: 'POST' });
+      if (res.ok) {
+        showToast('🗑️ Vaga descartada do radar.');
+        await loadJobs();
+      } else {
+        alert('Erro ao descartar vaga.');
       }
     }
 
@@ -751,6 +876,22 @@ const server = http.createServer(async (req, res) => {
           : null;
 
       repo.updateFollowUp(jobId, status, notes);
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    const markAppliedMatch = url.pathname.match(/^\/api\/jobs\/(\d+)\/mark-applied$/);
+    if (req.method === 'POST' && markAppliedMatch) {
+      const jobId = Number(markAppliedMatch[1]);
+      repo.markManualApplied(jobId);
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    const dismissMatch = url.pathname.match(/^\/api\/jobs\/(\d+)\/dismiss$/);
+    if (req.method === 'POST' && dismissMatch) {
+      const jobId = Number(dismissMatch[1]);
+      repo.dismissExternalJob(jobId);
       sendJson(res, 200, { ok: true });
       return;
     }
