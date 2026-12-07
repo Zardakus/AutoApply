@@ -251,6 +251,16 @@ function renderHtml(): string {
     .badge-ats-workday { background: rgba(245, 158, 11, 0.18); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.35); }
     .badge-ats-smartrecruiters { background: rgba(20, 184, 166, 0.18); color: #5eead4; border: 1px solid rgba(20, 184, 166, 0.35); }
     .badge-ats-other { background: rgba(148, 163, 184, 0.16); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.3); }
+    .badge-source { background: rgba(14, 165, 233, 0.14); color: #bae6fd; border: 1px solid rgba(14, 165, 233, 0.3); }
+    .error-banner {
+      background: rgba(245, 158, 11, 0.12);
+      border: 1px solid rgba(245, 158, 11, 0.4);
+      border-radius: 10px;
+      padding: 12px 14px;
+      margin-bottom: 16px;
+      font-size: 0.86rem;
+      color: #fde68a;
+    }
     .external-banner {
       background: linear-gradient(135deg, rgba(56, 189, 248, 0.12), rgba(168, 85, 247, 0.12));
       border: 1px solid rgba(56, 189, 248, 0.35);
@@ -436,9 +446,19 @@ function renderHtml(): string {
         <option value="ALL">📂 Todos os Status da Automação</option>
       </select>
       <select id="applyTypeFilter" class="select-input" onchange="renderList()">
-        <option value="ALL" selected>🔀 Origem: Todas</option>
+        <option value="ALL" selected>🔀 Tipo: Todos</option>
         <option value="easy_apply">⚡ LinkedIn Easy Apply</option>
         <option value="external">🌐 Candidatura Externa</option>
+      </select>
+      <select id="sourceFilter" class="select-input" onchange="renderList()">
+        <option value="ALL" selected>📡 Fonte: Todas</option>
+        <option value="linkedin">💼 LinkedIn</option>
+        <option value="gupy">🔷 Gupy</option>
+        <option value="programathor">⚡ Programathor</option>
+        <option value="himalayas">🏔️ Himalayas</option>
+        <option value="jobicy">🌍 Jobicy</option>
+        <option value="remotive">🌐 Remotive</option>
+        <option value="github_vagas">🐙 GitHub Vagas</option>
       </select>
       <select id="atsFilter" class="select-input" onchange="renderList()">
         <option value="ALL" selected>🏷️ ATS: Todas</option>
@@ -504,6 +524,16 @@ function renderHtml(): string {
       other: '🔗 Portal Externo'
     };
 
+    const SOURCE_LABELS = {
+      linkedin: '💼 LinkedIn',
+      gupy: '🔷 Gupy',
+      programathor: '⚡ Programathor',
+      himalayas: '🏔️ Himalayas',
+      jobicy: '🌍 Jobicy',
+      remotive: '🌐 Remotive',
+      github_vagas: '🐙 GitHub Vagas'
+    };
+
     let allJobs = [];
     let selectedJobId = null;
 
@@ -548,10 +578,11 @@ function renderHtml(): string {
       renderList();
     }
 
-    function setQuickFilter(status, followUp, applyType = 'ALL', ats = 'ALL') {
+    function setQuickFilter(status, followUp, applyType = 'ALL', ats = 'ALL', source = 'ALL') {
       document.getElementById('statusFilter').value = status;
       document.getElementById('followUpFilter').value = followUp;
       document.getElementById('applyTypeFilter').value = applyType;
+      document.getElementById('sourceFilter').value = source;
       document.getElementById('atsFilter').value = ats;
       renderList();
     }
@@ -600,17 +631,20 @@ function renderHtml(): string {
       const q = document.getElementById('searchInput').value.trim().toLowerCase();
       const statusFilter = document.getElementById('statusFilter').value;
       const applyTypeFilter = document.getElementById('applyTypeFilter').value;
+      const sourceFilter = document.getElementById('sourceFilter').value;
       const atsFilter = document.getElementById('atsFilter').value;
       const followUpFilter = document.getElementById('followUpFilter').value;
 
       return allJobs.filter(job => {
         const jobApplyType = job.apply_type || 'easy_apply';
+        const jobSource = job.source || 'linkedin';
         if (statusFilter === 'RADAR_EXTERNAL') {
           if (job.status !== 'queued' || jobApplyType !== 'external') return false;
         } else if (statusFilter !== 'ALL' && job.status !== statusFilter) {
           return false;
         }
         if (applyTypeFilter !== 'ALL' && jobApplyType !== applyTypeFilter) return false;
+        if (sourceFilter !== 'ALL' && jobSource !== sourceFilter) return false;
         if (atsFilter !== 'ALL' && (job.ats_platform || 'other') !== atsFilter) return false;
         if (followUpFilter !== 'ALL' && job.follow_up_status !== followUpFilter) return false;
         if (!q) return true;
@@ -621,6 +655,7 @@ function renderHtml(): string {
           job.description,
           job.follow_up_notes,
           job.ats_platform,
+          job.source,
           job.external_apply_url,
           job.linkedin_job_id
         ].filter(Boolean).join(' ').toLowerCase();
@@ -647,9 +682,13 @@ function renderHtml(): string {
         const fuLabel = FOLLOW_UP_LABELS[job.follow_up_status] || job.follow_up_status;
         const hasNotes = job.follow_up_notes && job.follow_up_notes.trim().length > 0;
         const isExternal = job.apply_type === 'external';
+        const jobSource = job.source || 'linkedin';
         const atsKey = job.ats_platform || 'other';
         const atsBadge = isExternal
           ? \`<span class="badge badge-ats-\${escapeHtml(atsKey)}">\${escapeHtml(ATS_LABELS[atsKey] || '🔗 Externa')}</span>\`
+          : '';
+        const sourceBadge = jobSource !== 'linkedin'
+          ? \`<span class="badge badge-source">\${escapeHtml(SOURCE_LABELS[jobSource] || jobSource)}</span>\`
           : '';
         return \`
           <div class="job-card \${activeClass}" onclick="selectJob(\${job.id})">
@@ -659,6 +698,7 @@ function renderHtml(): string {
             </div>
             <div class="job-company">\${escapeHtml(job.company)} \${job.location ? '• ' + escapeHtml(job.location) : ''}</div>
             <div class="job-meta">
+              \${sourceBadge}
               \${atsBadge}
               \${job.status === 'applied' ? \`<span class="badge badge-\${job.follow_up_status}">\${escapeHtml(fuLabel)}</span>\` : \`<span class="badge" style="background:rgba(148,163,184,0.15);color:#cbd5e1;">\${escapeHtml(STATUS_LABELS[job.status] || job.status)}</span>\`}
               <span>🕒 \${formatDate(job.applied_at || job.discovered_at)}</span>
@@ -697,9 +737,12 @@ function renderHtml(): string {
       \`).join('');
 
       const isExternal = job.apply_type === 'external';
+      const jobSource = job.source || 'linkedin';
+      const sourceLabel = SOURCE_LABELS[jobSource] || jobSource;
       const atsKey = job.ats_platform || 'other';
       const atsLabel = ATS_LABELS[atsKey] || '🔗 Portal Externo';
       const primaryApplyUrl = (isExternal && job.external_apply_url) ? job.external_apply_url : job.url;
+      const showSecondaryLink = !(isExternal && job.external_apply_url && job.external_apply_url === job.url);
 
       pane.innerHTML = \`
         <div class="detail-header">
@@ -707,24 +750,31 @@ function renderHtml(): string {
             <h2 class="detail-title">\${escapeHtml(job.title)}</h2>
             <div class="detail-company">\${escapeHtml(job.company)} \${job.location ? ' — ' + escapeHtml(job.location) : ''}</div>
             <div style="font-size:0.82rem; color: var(--muted); margin-top:6px; display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
-              <span>ID LinkedIn: <code>\${escapeHtml(job.linkedin_job_id)}</code></span>
+              <span>ID: <code>\${escapeHtml(job.linkedin_job_id)}</code></span>
               <span>• Status: <strong>\${escapeHtml(STATUS_LABELS[job.status] || job.status)}</strong></span>
+              <span class="badge badge-source">\${escapeHtml(sourceLabel)}</span>
               \${isExternal ? \`<span class="badge badge-ats-\${escapeHtml(atsKey)}">\${escapeHtml(atsLabel)}</span>\` : '<span class="badge" style="background:rgba(56,189,248,0.12);color:#7dd3fc;">⚡ Easy Apply</span>'}
               <span>• \${job.applied_at ? 'Enviada em: <strong>' + formatDate(job.applied_at) + '</strong>' : 'Descoberta em: <strong>' + formatDate(job.discovered_at) + '</strong>'}</span>
             </div>
           </div>
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
             \${isExternal && job.external_apply_url ? \`<a class="btn" href="\${escapeHtml(job.external_apply_url)}" target="_blank" rel="noopener noreferrer">🌐 Abrir Portal Externo</a>\` : ''}
-            <a class="btn \${isExternal && job.external_apply_url ? 'btn-secondary' : ''}" href="\${escapeHtml(job.url)}" target="_blank" rel="noopener noreferrer">🔗 Abrir no LinkedIn</a>
+            \${showSecondaryLink ? \`<a class="btn \${isExternal && job.external_apply_url ? 'btn-secondary' : ''}" href="\${escapeHtml(job.url)}" target="_blank" rel="noopener noreferrer">\${jobSource === 'linkedin' ? '🔗 Abrir no LinkedIn' : '🔗 Abrir Anúncio'}</a>\` : ''}
             \${job.screenshot_path ? \`<a class="btn btn-secondary" href="/screenshot?path=\${encodeURIComponent(job.screenshot_path)}" target="_blank">🖼️ Ver Print</a>\` : ''}
           </div>
         </div>
 
-        \${isExternal && job.status === 'queued' ? \`
+        \${job.last_error && (job.status === 'needs_review' || job.status === 'failed') ? \`
+          <div class="error-banner">
+            <strong>⚠️ Motivo da parada / revisão:</strong> \${escapeHtml(job.last_error)}
+          </div>
+        \` : ''}
+
+        \${isExternal && (job.status === 'queued' || job.status === 'needs_review') ? \`
           <div class="external-banner">
             <div>
-              <strong style="font-size:0.95rem;">🌐 Vaga Externa Aprovada no Radar (\${escapeHtml(atsLabel)})</strong>
-              <div style="font-size:0.82rem; color:var(--muted);">Abra o portal para se candidatar em 1 clique e depois marque como enviada para acompanhar retornos.</div>
+              <strong style="font-size:0.95rem;">🌐 Vaga Externa (\${escapeHtml(sourceLabel)} • \${escapeHtml(atsLabel)})</strong>
+              <div style="font-size:0.82rem; color:var(--muted);">Abra o portal para concluir a candidatura em 1 clique e depois marque como enviada para acompanhar retornos.</div>
             </div>
             <div style="display:flex; gap:8px; flex-wrap:wrap;">
               <a class="btn" href="\${escapeHtml(primaryApplyUrl)}" target="_blank" rel="noopener noreferrer">🚀 Ir para Candidatura</a>

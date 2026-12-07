@@ -209,6 +209,9 @@ function resolveDeterministic(field: FormField, profile: CandidateProfile): stri
       const brOpt = field.options.find((o) => /^(brasil|brazil)$/i.test(o.trim()));
       if (brOpt) return brOpt;
     }
+    if (q === 'country' && /^brasil$/i.test(profile.country)) {
+      return 'Brazil';
+    }
     return profile.country;
   }
   if (
@@ -477,8 +480,17 @@ function resolveDeterministic(field: FormField, profile: CandidateProfile): stri
     return profile.fixedAnswers['howDidYouHear'] ?? 'LinkedIn';
   }
 
-  // Parentes / conhecidos na empresa
-  if (q.includes('relatives') || q.includes('parentes') || q.includes('acquaintances')) {
+  // Parentes / familiares / conhecidos na empresa
+  if (
+    q.includes('relatives') ||
+    q.includes('family member') ||
+    q.includes('parentes') ||
+    q.includes('familiares') ||
+    q.includes('acquaintances')
+  ) {
+    if (!field.options?.length && /\b(relatives|family member|acquaintances)\b/i.test(q)) {
+      return 'No';
+    }
     return matchBooleanOption(field.options, false);
   }
 
@@ -518,6 +530,9 @@ function resolveDeterministic(field: FormField, profile: CandidateProfile): stri
       );
       if (match) return match;
     } else if (field.fieldType === 'text') {
+      if (q.includes('english') && !q.includes('inglês') && !q.includes('ingles')) {
+        return profile.englishLevel;
+      }
       return profile.fixedAnswers['englishLevel'] ?? profile.englishLevel;
     }
   }

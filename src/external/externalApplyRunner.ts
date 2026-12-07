@@ -72,6 +72,19 @@ export async function runExternalApplyForJob(
       atsPlatform: resolved.atsPlatform,
       externalUrl: resolved.externalUrl,
     };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    const isTurnstileOrCaptcha = /turnstile|captcha|verify you are human/i.test(message);
+    repo.markJobOutcome(job.id, 'needs_review', {
+      lastError: isTurnstileOrCaptcha
+        ? `Verificação humana (Cloudflare Turnstile / CAPTCHA) interceptou o formulário em ${resolved.atsPlatform}. Abra o link no Dashboard para concluir manualmente.`
+        : `Erro ao preencher ${resolved.atsPlatform}: ${message.slice(0, 260)}`,
+    });
+    return {
+      outcome: 'needs_review',
+      atsPlatform: resolved.atsPlatform,
+      externalUrl: resolved.externalUrl,
+    };
   } finally {
     await targetPage.close().catch(() => undefined);
   }

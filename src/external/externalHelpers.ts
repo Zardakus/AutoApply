@@ -14,6 +14,8 @@ export async function detectCaptchaOnPage(page: Page): Promise<string | null> {
       if (
         bodyText.includes('verify you are human') ||
         bodyText.includes('verifique se você é humano') ||
+        bodyText.includes('confirme que você é humano') ||
+        bodyText.includes('confirme que é humano') ||
         bodyText.includes('checking your browser') ||
         bodyText.includes('just a moment...') ||
         bodyText.includes('attention required! | cloudflare')
@@ -22,6 +24,8 @@ export async function detectCaptchaOnPage(page: Page): Promise<string | null> {
       }
 
       const captchaSelectors = [
+        '[data-captcha-widget="turnstile"]',
+        '[data-sentry-component="TurnstileChallenge"]',
         'iframe[src*="challenges.cloudflare.com"]',
         'iframe[src*="hcaptcha.com"]',
         'iframe[src*="recaptcha/api2/bframe"]',

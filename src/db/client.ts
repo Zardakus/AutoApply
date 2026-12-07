@@ -42,6 +42,11 @@ function runMigrations(db: Database.Database): void {
       `ALTER TABLE jobs ADD COLUMN apply_type TEXT NOT NULL DEFAULT 'easy_apply'`
     );
   }
+  if (!colNames.has('source')) {
+    db.exec(
+      `ALTER TABLE jobs ADD COLUMN source TEXT NOT NULL DEFAULT 'linkedin'`
+    );
+  }
   if (!colNames.has('external_apply_url')) {
     db.exec(`ALTER TABLE jobs ADD COLUMN external_apply_url TEXT`);
   }
@@ -61,14 +66,16 @@ function runMigrations(db: Database.Database): void {
     .get() as { sql?: string } | undefined;
   if (
     runsTableSql?.sql &&
-    (!runsTableSql.sql.includes("'radar'") || !runsTableSql.sql.includes("'external_auto'"))
+    (!runsTableSql.sql.includes("'radar'") ||
+      !runsTableSql.sql.includes("'external_auto'") ||
+      !runsTableSql.sql.includes("'sources'"))
   ) {
     db.exec('PRAGMA foreign_keys = OFF;');
     db.exec(`
       BEGIN TRANSACTION;
       CREATE TABLE runs_new (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        mode TEXT NOT NULL CHECK (mode IN ('auto', 'dry', 'retry_review', 'radar', 'external_dry', 'external_auto')),
+        mode TEXT NOT NULL CHECK (mode IN ('auto', 'dry', 'retry_review', 'radar', 'external_dry', 'external_auto', 'sources')),
         started_at TEXT NOT NULL DEFAULT (datetime('now')),
         finished_at TEXT,
         status TEXT NOT NULL CHECK (

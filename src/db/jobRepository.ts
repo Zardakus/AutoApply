@@ -1,7 +1,22 @@
 import { getDb } from './client.js';
 
-export type RunMode = 'auto' | 'dry' | 'retry_review' | 'radar' | 'external_dry' | 'external_auto';
+export type RunMode =
+  | 'auto'
+  | 'dry'
+  | 'retry_review'
+  | 'radar'
+  | 'external_dry'
+  | 'external_auto'
+  | 'sources';
 export type ApplyType = 'easy_apply' | 'external';
+export type JobSource =
+  | 'linkedin'
+  | 'gupy'
+  | 'programathor'
+  | 'himalayas'
+  | 'jobicy'
+  | 'remotive'
+  | 'github_vagas';
 export type AtsPlatform =
   | 'greenhouse'
   | 'lever'
@@ -68,6 +83,7 @@ export interface DashboardJobRecord {
   screenshot_path: string | null;
   last_error: string | null;
   apply_type: ApplyType;
+  source: JobSource;
   external_apply_url: string | null;
   ats_platform: AtsPlatform | null;
   discovered_at: string;
@@ -91,6 +107,7 @@ export interface JobRecord {
   match_score: number | null;
   match_reason: string | null;
   apply_type: ApplyType;
+  source: JobSource;
   external_apply_url: string | null;
   ats_platform: AtsPlatform | null;
 }
@@ -174,6 +191,41 @@ export class JobRepository {
     return Boolean(row);
   }
 
+  hasExternalDuplicate(
+    externalApplyUrl: string | null,
+    company: string,
+    title: string
+  ): boolean {
+    if (externalApplyUrl) {
+      const normalizedUrl = externalApplyUrl.split('?')[0].replace(/\/+$/, '');
+      const urlRow = this.db
+        .prepare(
+          `SELECT 1 FROM jobs
+           WHERE external_apply_url = ?
+              OR url = ?
+              OR external_apply_url LIKE ?
+           LIMIT 1`
+        )
+        .get(externalApplyUrl, externalApplyUrl, `${normalizedUrl}%`);
+      if (urlRow) return true;
+    }
+
+    const compNorm = company.trim().toLowerCase();
+    const titleNorm = title.trim().toLowerCase();
+    if (compNorm && titleNorm) {
+      const sameRow = this.db
+        .prepare(
+          `SELECT 1 FROM jobs
+           WHERE LOWER(TRIM(company)) = ? AND LOWER(TRIM(title)) = ?
+           LIMIT 1`
+        )
+        .get(compNorm, titleNorm);
+      if (sameRow) return true;
+    }
+
+    return false;
+  }
+
   insertDiscoveredJob(input: {
     linkedinJobId: string;
     title: string;
@@ -183,6 +235,7 @@ export class JobRepository {
     description: string;
     status?: 'discovered' | 'already_applied' | 'expired';
     applyType?: ApplyType;
+    source?: JobSource;
     externalApplyUrl?: string | null;
     atsPlatform?: AtsPlatform | null;
     runId: number;
@@ -190,8 +243,8 @@ export class JobRepository {
     const result = this.db
       .prepare(
         `INSERT OR IGNORE INTO jobs
-         (linkedin_job_id, title, company, location, url, description, status, apply_type, external_apply_url, ats_platform, discovered_run_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         (linkedin_job_id, title, company, location, url, description, status, apply_type, source, external_apply_url, ats_platform, discovered_run_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         input.linkedinJobId,
@@ -202,6 +255,7 @@ export class JobRepository {
         input.description,
         input.status ?? 'discovered',
         input.applyType ?? 'easy_apply',
+        input.source ?? 'linkedin',
         input.externalApplyUrl ?? null,
         input.atsPlatform ?? null,
         input.runId
@@ -215,7 +269,9 @@ export class JobRepository {
       return this.db
         .prepare(
           `SELECT id, linkedin_job_id, title, company, location, url, description, status, match_score, match_reason,
-                  COALESCE(apply_type, 'easy_apply') AS apply_type, external_apply_url, ats_platform
+                  COALESCE(apply_type, 'easy_apply') AS apply_type,
+                  COALESCE(source, 'linkedin') AS source,
+                  external_apply_url, ats_platform
            FROM jobs
            WHERE status = ? AND COALESCE(apply_type, 'easy_apply') = ?
            ORDER BY id ${order}
@@ -226,7 +282,9 @@ export class JobRepository {
     return this.db
       .prepare(
         `SELECT id, linkedin_job_id, title, company, location, url, description, status, match_score, match_reason,
-                COALESCE(apply_type, 'easy_apply') AS apply_type, external_apply_url, ats_platform
+                COALESCE(apply_type, 'easy_apply') AS apply_type,
+                COALESCE(source, 'linkedin') AS source,
+                external_apply_url, ats_platform
          FROM jobs
          WHERE status = ?
          ORDER BY id ${order}
@@ -299,6 +357,7 @@ export class JobRepository {
            screenshot_path,
            last_error,
            COALESCE(apply_type, 'easy_apply') AS apply_type,
+           COALESCE(source, 'linkedin') AS source,
            external_apply_url,
            ats_platform,
            discovered_at,

@@ -21,6 +21,7 @@ import {
 } from './matcher/matchService.js';
 import { AccountBlockedError, runEasyApplyForJob, SelectorFailureError } from './applier/easyApplyRunner.js';
 import { runExternalApplyForJob } from './external/externalApplyRunner.js';
+import { collectMultiSourceJobs } from './sources/multiSourceCollector.js';
 import { isShutdownRequested, requestShutdown } from './runtime/shutdown.js';
 
 /** Falhas seguidas da LLM na triagem antes de desistir do restante (provável cota esgotada). */
@@ -35,7 +36,8 @@ function parseMode(): RunMode {
     value === 'retry_review' ||
     value === 'radar' ||
     value === 'external_dry' ||
-    value === 'external_auto'
+    value === 'external_auto' ||
+    value === 'sources'
   ) {
     return value;
   }
@@ -52,7 +54,10 @@ async function main(): Promise<void> {
   const profile = loadProfile();
   const repo = new JobRepository();
 
-  acquireProfileLock();
+  const needsBrowser = mode !== 'sources';
+  if (needsBrowser) {
+    acquireProfileLock();
+  }
   const runId = repo.createRun(mode);
 
   const counters = {
@@ -78,22 +83,35 @@ async function main(): Promise<void> {
 
   try {
     console.log(`[cli] Iniciando run #${runId} em modo "${mode}"...`);
-    context = await openPersistentContext(env.HEADLESS);
+    if (needsBrowser) {
+      context = await openPersistentContext(env.HEADLESS);
+    }
 
-    // Estágio 1 e 2: Coleta e Triagem (apenas em auto, dry e radar)
+    // Estágio 1 e 2: Coleta e Triagem (em auto, dry, radar e sources)
     const isExternalApplyMode = mode === 'external_dry' || mode === 'external_auto';
     if (mode !== 'retry_review' && !isExternalApplyMode) {
       const isRadar = mode === 'radar';
-      const collectMode = isRadar ? 'external' : 'easy_apply';
+      const isSources = mode === 'sources';
+      const collectMode = isRadar || isSources ? 'external' : 'easy_apply';
 
-      counters.discovered = await collectEasyApplyJobs(context, repo, {
-        queries: isRadar ? EXTERNAL_SEARCH_QUERIES : SEARCH_QUERIES,
-        maxJobsPerRun: env.MAX_JOBS_PER_RUN,
-        maxPagesPerQuery: env.MAX_PAGES_PER_QUERY,
-        runId,
-        collectMode,
-        shouldStop: isShutdownRequested,
-      });
+      if (isSources) {
+        const summary = await collectMultiSourceJobs(repo, {
+          runId,
+          maxPerSource: Math.max(15, env.MAX_JOBS_PER_RUN),
+          shouldStop: isShutdownRequested,
+        });
+        counters.discovered = summary.totalInserted;
+        console.log('[sources] Resumo da coleta multi-portal:', summary.bySource);
+      } else if (context) {
+        counters.discovered = await collectEasyApplyJobs(context, repo, {
+          queries: isRadar ? EXTERNAL_SEARCH_QUERIES : SEARCH_QUERIES,
+          maxJobsPerRun: env.MAX_JOBS_PER_RUN,
+          maxPagesPerQuery: env.MAX_PAGES_PER_QUERY,
+          runId,
+          collectMode,
+          shouldStop: isShutdownRequested,
+        });
+      }
 
       // Estágio 2: Triagem por Match (Pré-filtros locais + Batch Matching na LLM + Zod).
       // Falha numa vaga/lote não derruba o run: vagas não avaliadas seguem "discovered" para o próximo run.
@@ -191,7 +209,7 @@ async function main(): Promise<void> {
     }
 
     // Estágio 3: Envio automático / Dry-Run
-    if (isExternalApplyMode) {
+    if (isExternalApplyMode && context) {
       const isDry = mode === 'external_dry';
       const externalQueue = repo.listJobsByStatus('queued', env.MAX_JOBS_PER_RUN, 'external');
       console.log(
@@ -230,7 +248,7 @@ async function main(): Promise<void> {
           await pauseBetweenJobs();
         }
       }
-    } else if (mode !== 'radar') {
+    } else if (mode !== 'radar' && mode !== 'sources' && context) {
       const targetStatus = mode === 'retry_review' ? 'needs_review' : 'queued';
       const queue = repo.listJobsByStatus(targetStatus, env.MAX_JOBS_PER_RUN, 'easy_apply');
       let consecutiveSelectorErrors = 0;
@@ -278,9 +296,10 @@ async function main(): Promise<void> {
         }
       }
     } else {
-      const externalQueued = repo.listJobsByStatus('queued', 200, 'external').length;
+      const externalQueued = repo.listJobsByStatus('queued', 300, 'external').length;
+      const label = mode === 'sources' ? '[sources] Coleta Multi-Portal' : '[radar] Radar Externo';
       console.log(
-        `[radar] Radar Externo concluído! Total de vagas externas aprovadas prontas no Dashboard: ${externalQueued}.`
+        `${label} concluído! Total de vagas externas aprovadas prontas no Dashboard: ${externalQueued}.`
       );
     }
   } catch (err) {
@@ -309,7 +328,9 @@ async function main(): Promise<void> {
     }
     repo.finishRun(runId, finalStatus, counters, errorMessage);
     closeDb();
-    releaseProfileLock();
+    if (needsBrowser) {
+      releaseProfileLock();
+    }
     console.log(`[cli] Run #${runId} encerrado com status "${finalStatus}". Resumo:`, counters);
   }
 }

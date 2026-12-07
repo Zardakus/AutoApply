@@ -3,7 +3,7 @@ PRAGMA foreign_keys = ON;
 
 CREATE TABLE IF NOT EXISTS runs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  mode TEXT NOT NULL CHECK (mode IN ('auto', 'dry', 'retry_review', 'radar', 'external_dry', 'external_auto')),
+  mode TEXT NOT NULL CHECK (mode IN ('auto', 'dry', 'retry_review', 'radar', 'external_dry', 'external_auto', 'sources')),
   started_at TEXT NOT NULL DEFAULT (datetime('now')),
   finished_at TEXT,
   status TEXT NOT NULL CHECK (
@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS jobs (
   screenshot_path TEXT,
   last_error TEXT,
   apply_type TEXT NOT NULL DEFAULT 'easy_apply' CHECK (apply_type IN ('easy_apply', 'external')),
+  source TEXT NOT NULL DEFAULT 'linkedin',
   external_apply_url TEXT,
   ats_platform TEXT,
   follow_up_status TEXT DEFAULT 'watching' CHECK (

@@ -418,9 +418,11 @@ async function fillGreenhouseField(
 
   const role = (await field.locator.getAttribute('role').catch(() => '')) ?? '';
   const isLocation = /\b(city|cidade|location|localiza[çc][aã]o)\b/i.test(field.label);
-  await humanType(field.locator, value);
+  const isCountry = /^country$|^pa[ií]s$/i.test(field.label.replace(/\*+$/, '').trim());
+  const typedValue = isCountry && /^brasil$/i.test(value) ? 'Brazil' : value;
+  await humanType(field.locator, typedValue);
 
-  if (role === 'combobox' || isLocation) {
+  if (role === 'combobox' || isLocation || isCountry) {
     await sleep(randomInt(800, 1200));
     const opt = page
       .locator('[role="listbox"] [role="option"]:visible, [class*="select__option"]:visible')
