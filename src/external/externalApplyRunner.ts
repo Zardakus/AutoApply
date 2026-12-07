@@ -2,6 +2,7 @@ import type { BrowserContext } from 'playwright';
 import type { CandidateProfile } from '../config/profile.js';
 import type { JobRecord, JobRepository } from '../db/jobRepository.js';
 import { runGreenhouseApplication, type ExternalOutcome } from './greenhouseRunner.js';
+import { runInhireApplication } from './inhireRunner.js';
 import { runLeverApplication } from './leverRunner.js';
 import { resolveExternalApplyDestination } from './resolveExternalUrl.js';
 
@@ -39,7 +40,10 @@ export async function runExternalApplyForJob(
     };
   }
 
-  const isSupported = resolved.atsPlatform === 'greenhouse' || resolved.atsPlatform === 'lever';
+  const isSupported =
+    resolved.atsPlatform === 'greenhouse' ||
+    resolved.atsPlatform === 'lever' ||
+    resolved.atsPlatform === 'inhire';
   if (!isSupported) {
     // Mantém como 'queued' no Radar Externo do Dashboard, agora com a URL direta e ATS classificado
     if (resolved.externalPage) {
@@ -54,10 +58,14 @@ export async function runExternalApplyForJob(
 
   const targetPage = resolved.externalPage ?? (await context.newPage());
   try {
-    const outcome =
-      resolved.atsPlatform === 'greenhouse'
-        ? await runGreenhouseApplication(targetPage, repo, profile, job, resolved.externalUrl, options)
-        : await runLeverApplication(targetPage, repo, profile, job, resolved.externalUrl, options);
+    let outcome: ExternalOutcome;
+    if (resolved.atsPlatform === 'greenhouse') {
+      outcome = await runGreenhouseApplication(targetPage, repo, profile, job, resolved.externalUrl, options);
+    } else if (resolved.atsPlatform === 'lever') {
+      outcome = await runLeverApplication(targetPage, repo, profile, job, resolved.externalUrl, options);
+    } else {
+      outcome = await runInhireApplication(targetPage, repo, profile, job, resolved.externalUrl, options);
+    }
 
     return {
       outcome,

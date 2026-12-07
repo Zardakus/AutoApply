@@ -3,8 +3,9 @@ import type { AtsPlatform } from '../db/jobRepository.js';
 const ATS_URL_PATTERNS: Array<{ platform: AtsPlatform; regex: RegExp }> = [
   { platform: 'greenhouse', regex: /https?:\/\/[^\s"'<>]*greenhouse\.io[^\s"'<>]*/i },
   { platform: 'lever', regex: /https?:\/\/[^\s"'<>]*lever\.co[^\s"'<>]*/i },
+  { platform: 'inhire', regex: /https?:\/\/[^\s"'<>]*inhire\.app[^\s"'<>]*/i },
   { platform: 'gupy', regex: /https?:\/\/[^\s"'<>]*gupy\.io[^\s"'<>]*/i },
-  { platform: 'ashby', regex: /https?:\/\/[^\s"'<>]*ashbyhq\.com[^\s"'<>]*/i },
+  { platform: 'ashby', regex: /https?:\/\/[^\s"'<>]*(?:ashbyhq\.com|ashby_jid=)[^\s"'<>]*/i },
   { platform: 'workday', regex: /https?:\/\/[^\s"'<>]*(?:myworkdayjobs\.com|workday\.com)[^\s"'<>]*/i },
   { platform: 'smartrecruiters', regex: /https?:\/\/[^\s"'<>]*smartrecruiters\.com[^\s"'<>]*/i },
 ];
@@ -66,8 +67,9 @@ export function classifyAtsPlatform(
   if (url) {
     if (url.includes('greenhouse.io')) return 'greenhouse';
     if (url.includes('lever.co')) return 'lever';
+    if (url.includes('inhire.app')) return 'inhire';
     if (url.includes('gupy.io')) return 'gupy';
-    if (url.includes('ashbyhq.com')) return 'ashby';
+    if (url.includes('ashbyhq.com') || url.includes('ashby_jid=')) return 'ashby';
     if (url.includes('myworkdayjobs.com') || url.includes('workday.com')) return 'workday';
     if (url.includes('smartrecruiters.com')) return 'smartrecruiters';
   }
@@ -75,6 +77,7 @@ export function classifyAtsPlatform(
   const desc = description.toLowerCase();
   if (desc.includes('greenhouse.io') || /\bgreenhouse\b/.test(desc)) return 'greenhouse';
   if (desc.includes('lever.co')) return 'lever';
+  if (desc.includes('inhire.app')) return 'inhire';
   if (desc.includes('gupy.io') || /\bgupy\b/.test(desc)) return 'gupy';
   if (desc.includes('ashbyhq.com')) return 'ashby';
   if (desc.includes('myworkdayjobs.com') || /\bworkday\b/.test(desc)) return 'workday';

@@ -245,6 +245,7 @@ function renderHtml(): string {
     .badge-archived { background: rgba(148, 163, 184, 0.2); color: #cbd5e1; }
     .badge-ats-greenhouse { background: rgba(34, 197, 94, 0.18); color: #86efac; border: 1px solid rgba(34, 197, 94, 0.35); }
     .badge-ats-lever { background: rgba(56, 189, 248, 0.18); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.35); }
+    .badge-ats-inhire { background: rgba(217, 70, 239, 0.2); color: #f0abfc; border: 1px solid rgba(217, 70, 239, 0.4); }
     .badge-ats-gupy { background: rgba(99, 102, 241, 0.22); color: #a5b4fc; border: 1px solid rgba(99, 102, 241, 0.4); }
     .badge-ats-ashby { background: rgba(168, 85, 247, 0.2); color: #d8b4fe; border: 1px solid rgba(168, 85, 247, 0.35); }
     .badge-ats-workday { background: rgba(245, 158, 11, 0.18); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.35); }
@@ -443,6 +444,7 @@ function renderHtml(): string {
         <option value="ALL" selected>🏷️ ATS: Todas</option>
         <option value="greenhouse">🌱 Greenhouse</option>
         <option value="lever">⚙️ Lever</option>
+        <option value="inhire">🟣 InHire</option>
         <option value="gupy">🔷 Gupy</option>
         <option value="ashby">🧩 Ashby</option>
         <option value="workday">🏢 Workday</option>
@@ -494,6 +496,7 @@ function renderHtml(): string {
     const ATS_LABELS = {
       greenhouse: '🌱 Greenhouse',
       lever: '⚙️ Lever',
+      inhire: '🟣 InHire',
       gupy: '🔷 Gupy',
       ashby: '🧩 Ashby',
       workday: '🏢 Workday',

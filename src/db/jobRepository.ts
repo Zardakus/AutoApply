@@ -5,6 +5,7 @@ export type ApplyType = 'easy_apply' | 'external';
 export type AtsPlatform =
   | 'greenhouse'
   | 'lever'
+  | 'inhire'
   | 'gupy'
   | 'ashby'
   | 'workday'
