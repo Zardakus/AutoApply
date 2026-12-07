@@ -125,20 +125,65 @@ export async function runInhireApplication(
     }
   }
 
-  // Pretensão salarial (InHire usa máscara de centavos "R$ 0.000,00" -> 12000 * 100 = "1200000")
+  // Pretensão salarial (InHire já aplica máscara em reais inteiros, ex.: "12000" -> R$ 12.000,00)
   const salaryLoc = page.locator('input[name="salaryExpectation"]').first();
   if (await salaryLoc.isVisible().catch(() => false)) {
-    const placeholder = (await salaryLoc.getAttribute('placeholder').catch(() => '')) ?? '';
-    const rawSalary = placeholder.includes(',00')
-      ? String(profile.compensation.monthlyBRL * 100)
-      : String(profile.compensation.monthlyBRL);
+    const rawSalary = String(profile.compensation.monthlyBRL);
     await humanType(salaryLoc, rawSalary);
     repo.upsertAnswer({
       jobId: job.id,
       questionLabel: 'Pretensão salarial',
       fieldType: 'text',
       isRequired: true,
-      answerValue: String(profile.compensation.monthlyBRL),
+      answerValue: rawSalary,
+      source: 'profile_rule',
+    });
+    await pauseBetweenFields();
+  }
+
+  // Dropdown customizado "País de origem *" ("Selecione o país" -> pesquisar "Brasil" -> clicar "Brasil (BR)")
+  const countryTrigger = page
+    .locator('button:has-text("Selecione o país"):visible, div:text-is("Selecione o país"):visible')
+    .first();
+  if (await countryTrigger.isVisible().catch(() => false)) {
+    await countryTrigger.click().catch(() => undefined);
+    await sleep(500);
+    const searchBox = page.locator('input[placeholder*="Pesquisar" i]:visible, input[placeholder*="Search" i]:visible').first();
+    if (await searchBox.isVisible().catch(() => false)) {
+      await humanType(searchBox, 'Brasil');
+      await sleep(500);
+    }
+    const brazilOpt = page.locator('text=/^Brasil \\(BR\\)$/i, text=/^Brazil \\(BR\\)$/i, li:has-text("Brasil (BR)")').first();
+    if (await brazilOpt.isVisible().catch(() => false)) {
+      await brazilOpt.click().catch(() => undefined);
+      repo.upsertAnswer({
+        jobId: job.id,
+        questionLabel: 'País de origem',
+        fieldType: 'select',
+        isRequired: true,
+        answerValue: 'Brasil (BR)',
+        source: 'profile_rule',
+      });
+      await sleep(500);
+    }
+  }
+
+  // Tipo de contrato * (CLT / PJ)
+  const preferredContract = profile.compensation.contractTypes[0] ?? 'CLT';
+  const contractRadio = page
+    .locator(`label:has-text("${preferredContract}"):visible`)
+    .first();
+  if (
+    (await page.locator('text=/Tipo de contrato/i').count().catch(() => 0)) > 0 &&
+    (await contractRadio.isVisible().catch(() => false))
+  ) {
+    await contractRadio.click().catch(() => undefined);
+    repo.upsertAnswer({
+      jobId: job.id,
+      questionLabel: 'Tipo de contrato',
+      fieldType: 'radio',
+      isRequired: true,
+      answerValue: preferredContract,
       source: 'profile_rule',
     });
     await pauseBetweenFields();

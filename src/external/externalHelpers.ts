@@ -25,17 +25,25 @@ export async function detectCaptchaOnPage(page: Page): Promise<string | null> {
         'iframe[src*="challenges.cloudflare.com"]',
         'iframe[src*="hcaptcha.com"]',
         'iframe[src*="recaptcha/api2/bframe"]',
-        'iframe[title*="reCAPTCHA" i]',
-        'iframe[title*="hCaptcha" i]',
+        'iframe[src*="recaptcha/enterprise/bframe"]',
+        'iframe[src*="recaptcha/api2/anchor"]:not([src*="size=invisible"])',
+        'iframe[src*="recaptcha/enterprise/anchor"]:not([src*="size=invisible"])',
         '.h-captcha:not([style*="display: none"])',
         '.cf-turnstile:not([style*="display: none"])',
       ];
       for (const sel of captchaSelectors) {
-        const el = document.querySelector<HTMLElement>(sel);
-        if (!el) continue;
-        const rect = el.getBoundingClientRect();
-        if (rect.width > 10 && rect.height > 10) {
-          return `Widget CAPTCHA detectado (${sel})`;
+        const els = Array.from(document.querySelectorAll<HTMLElement>(sel));
+        for (const el of els) {
+          // Ignora badge passivo invisível do reCAPTCHA v3 no canto da tela
+          if (el.closest('.grecaptcha-badge')) continue;
+          const style = window.getComputedStyle(el);
+          if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) {
+            continue;
+          }
+          const rect = el.getBoundingClientRect();
+          if (rect.width > 90 && rect.height > 40) {
+            return `Widget CAPTCHA detectado (${sel})`;
+          }
         }
       }
       return null;

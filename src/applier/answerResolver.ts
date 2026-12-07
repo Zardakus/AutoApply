@@ -220,6 +220,9 @@ function resolveDeterministic(field: FormField, profile: CandidateProfile): stri
   ) {
     return profile.fixedAnswers['postalCode'] ?? null;
   }
+  if (/\bcpf\b/i.test(q)) {
+    return profile.fixedAnswers['cpf'] ?? null;
+  }
 
   // Autorização de trabalho e patrocínio de visto (PRD Seção 5)
   if (
