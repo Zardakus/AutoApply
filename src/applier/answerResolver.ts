@@ -424,7 +424,7 @@ function resolveDeterministic(field: FormField, profile: CandidateProfile): stri
     return profile.fixedAnswers['availability'] ?? 'Imediata';
   }
 
-  // Consentimento LGPD / Privacidade / Termos de processamento de dados (checkbox, radio ou select)
+  // Consentimento LGPD / Privacidade / Termos de processamento de dados / Gravação de entrevista
   if (
     q.includes('consent') ||
     q.includes('concordo') ||
@@ -433,16 +433,19 @@ function resolveDeterministic(field: FormField, profile: CandidateProfile): stri
     q.includes('política de privacidade') ||
     q.includes('politica de privacidade') ||
     q.includes('privacy policy') ||
+    q.includes('data privacy') ||
     q.includes('lgpd') ||
     q.includes('dados pessoais') ||
     q.includes('personal data') ||
-    q.includes('agree to the terms')
+    q.includes('agree to the terms') ||
+    q.includes('do you agree')
   ) {
     if (field.fieldType === 'checkbox') return 'true';
     if (field.options?.length) {
-      const acceptOpt = field.options.find((o) => /\b(accept|agree|concordo|aceito|yes|sim)\b/i.test(o));
+      const acceptOpt = field.options.find((o) => /\b(accept|agree|concordo|aceito|yes|sim|acknowledge)\b/i.test(o));
       if (acceptOpt) return acceptOpt;
     }
+    return 'Yes';
   }
 
   // Já trabalhou ou trabalha atualmente na empresa contratante
@@ -479,14 +482,20 @@ function resolveDeterministic(field: FormField, profile: CandidateProfile): stri
     return matchBooleanOption(field.options, false);
   }
 
-  // Acessibilidade / PcD
+  // Acessibilidade / PcD / Necessidades especiais
   if (
     q.includes('accessibility') ||
     q.includes('acessibilidade') ||
     q.includes('disability') ||
     q.includes('deficiência') ||
-    q.includes('pcd')
+    q.includes('pcd') ||
+    q.includes('special needs') ||
+    q.includes('accommodate you') ||
+    q.includes('necessidades especiais')
   ) {
+    if (!field.options?.length && /\b(special needs|accommodate|accessibility|disability)\b/i.test(q)) {
+      return 'No';
+    }
     return matchBooleanOption(field.options, false);
   }
 

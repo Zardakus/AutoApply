@@ -142,18 +142,20 @@ export async function runInhireApplication(
   }
 
   // Dropdown customizado "País de origem *" ("Selecione o país" -> pesquisar "Brasil" -> clicar "Brasil (BR)")
-  const countryTrigger = page
-    .locator('button:has-text("Selecione o país"):visible, div:text-is("Selecione o país"):visible')
-    .first();
+  const countryTrigger = page.getByText('Selecione o país', { exact: true }).first();
   if (await countryTrigger.isVisible().catch(() => false)) {
-    await countryTrigger.click().catch(() => undefined);
-    await sleep(500);
-    const searchBox = page.locator('input[placeholder*="Pesquisar" i]:visible, input[placeholder*="Search" i]:visible').first();
-    if (await searchBox.isVisible().catch(() => false)) {
-      await humanType(searchBox, 'Brasil');
-      await sleep(500);
+    const searchBox = page
+      .locator('input[placeholder*="Pesquisar" i]:visible, input[placeholder*="Search" i]:visible')
+      .first();
+    if (!(await searchBox.isVisible().catch(() => false))) {
+      await countryTrigger.click().catch(() => undefined);
+      await sleep(600);
     }
-    const brazilOpt = page.locator('text=/^Brasil \\(BR\\)$/i, text=/^Brazil \\(BR\\)$/i, li:has-text("Brasil (BR)")').first();
+    if (await searchBox.isVisible().catch(() => false)) {
+      await searchBox.fill('Brasil').catch(() => undefined);
+      await sleep(600);
+    }
+    const brazilOpt = page.getByText('Brasil (BR)', { exact: true }).first();
     if (await brazilOpt.isVisible().catch(() => false)) {
       await brazilOpt.click().catch(() => undefined);
       repo.upsertAnswer({
@@ -164,7 +166,37 @@ export async function runInhireApplication(
         answerValue: 'Brasil (BR)',
         source: 'profile_rule',
       });
-      await sleep(500);
+      await sleep(700);
+    }
+  }
+
+  // Dropdown condicional "Cidade *" ("Informe sua cidade" -> pesquisar profile.city -> selecionar 1ª opção)
+  const cityTrigger = page.getByText('Informe sua cidade', { exact: true }).first();
+  if (await cityTrigger.isVisible().catch(() => false)) {
+    await cityTrigger.click().catch(() => undefined);
+    await sleep(600);
+    const citySearch = page
+      .locator('input[placeholder*="Pesquisar" i]:visible, input[placeholder*="Search" i]:visible')
+      .first();
+    if (await citySearch.isVisible().catch(() => false)) {
+      await citySearch.fill(profile.city).catch(() => undefined);
+      await sleep(700);
+    }
+    const cityOpt = page
+      .locator(`div:has-text("${profile.city}"):visible, li:has-text("${profile.city}"):visible`)
+      .filter({ hasText: new RegExp(`^${profile.city}`, 'i') })
+      .first();
+    if (await cityOpt.isVisible().catch(() => false)) {
+      await cityOpt.click().catch(() => undefined);
+      repo.upsertAnswer({
+        jobId: job.id,
+        questionLabel: 'Cidade',
+        fieldType: 'select',
+        isRequired: true,
+        answerValue: profile.city,
+        source: 'profile_rule',
+      });
+      await sleep(600);
     }
   }
 
@@ -210,11 +242,13 @@ export async function runInhireApplication(
     return 'needs_review';
   }
 
-  // 2. Se houver botão "Avançar" (para Etapa 2 "Diversidade / Perguntas"), clica nele
+  // 2. Se houver botão "Avançar" (para Etapa 2 "Diversidade / Perguntas"), aguarda validação React e clica nele
+  await sleep(900);
   const nextBtn = page
-    .locator('button:text-is("Avançar"):visible, button:text-is("Próximo"):visible, button:text-is("Next"):visible')
+    .locator('button:has-text("Avançar"):visible, button:has-text("Próximo"):visible, button:has-text("Next"):visible')
     .first();
   if (await nextBtn.isVisible().catch(() => false)) {
+    await nextBtn.scrollIntoViewIfNeeded().catch(() => undefined);
     const isDisabled = await nextBtn.isDisabled().catch(() => false);
     if (!isDisabled) {
       await nextBtn.click().catch(() => undefined);
@@ -236,18 +270,14 @@ export async function runInhireApplication(
     }
   }
 
-  // 3. Marca o checkbox de Política de Privacidade (LGPD)
+  // 3. Marca o checkbox de Política de Privacidade (LGPD) — clica no input diretamente para não abrir o link dentro do label
   const privacyCheckbox = page.locator('input[name="privacyPolicy"], #privacyPolicy').first();
   if ((await privacyCheckbox.count().catch(() => 0)) > 0) {
+    await privacyCheckbox.scrollIntoViewIfNeeded().catch(() => undefined);
     const checked = await privacyCheckbox.isChecked().catch(() => false);
     if (!checked) {
-      const privacyLabel = page.locator('label[for="privacyPolicy"]').first();
-      if (await privacyLabel.isVisible().catch(() => false)) {
-        await privacyLabel.click().catch(() => privacyCheckbox.check({ force: true }).catch(() => undefined));
-      } else {
-        await privacyCheckbox.check({ force: true }).catch(() => undefined);
-      }
-      await sleep(600);
+      await privacyCheckbox.check({ force: true }).catch(() => privacyCheckbox.click({ force: true }).catch(() => undefined));
+      await sleep(700);
     }
   }
 
@@ -264,9 +294,9 @@ export async function runInhireApplication(
 
   const submitBtn = page
     .locator(
-      'button[type="submit"]:visible, button:has-text("Continuar inscrição"):visible, button:has-text("Enviar candidatura"):visible, button:has-text("Finalizar candidatura"):visible, button:has-text("Submit"):visible'
+      'button[type="submit"]:visible, button:has-text("Continuar inscrição"):visible, button:has-text("Enviar candidatura"):visible, button:has-text("Finalizar candidatura"):visible, button:has-text("Candidatar-se para a vaga"):visible, button:has-text("Submit"):visible'
     )
-    .first();
+    .last();
 
   if (!(await submitBtn.isVisible().catch(() => false))) {
     const shot = await saveExternalScreenshot(page, job.linkedin_job_id, 'inhire-no-submit');
@@ -349,9 +379,11 @@ async function fillCustomInhireFields(
         const inp = el as HTMLInputElement;
         const name = inp.name || '';
         const type = (inp.getAttribute('type') ?? 'text').toLowerCase();
+        const placeholder = (inp.getAttribute('placeholder') ?? '').trim();
         if (['hidden', 'file', 'submit', 'button', 'radio', 'checkbox'].includes(type)) return null;
         if (inp.disabled || inp.readOnly) return null;
         if (name.startsWith('questionsDiversity.')) return null;
+        if (/^(pesquisar|search)$/i.test(placeholder)) return null;
 
         let rawLabel = '';
         if (inp.id) {

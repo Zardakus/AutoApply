@@ -225,9 +225,9 @@ async function uploadGreenhouseDocuments(formLoc: Locator, jobLang: JobLanguage)
 async function extractGreenhouseFields(formLoc: Locator): Promise<FormField[]> {
   const fields: FormField[] = [];
 
-  // 1. Text / Email / Tel / Number / Textarea
+  // 1. Text / Email / Tel / Number / Textarea (exclui inputs ocultos de validação do React-Select)
   const inputs = formLoc.locator(
-    'input[type="text"], input[type="email"], input[type="tel"], input[type="url"], input[type="number"], input:not([type]), textarea'
+    'input[type="text"]:not([aria-hidden="true"]):not([tabindex="-1"]), input[type="email"]:not([aria-hidden="true"]):not([tabindex="-1"]), input[type="tel"]:not([aria-hidden="true"]):not([tabindex="-1"]), input[type="url"]:not([aria-hidden="true"]):not([tabindex="-1"]), input[type="number"]:not([aria-hidden="true"]):not([tabindex="-1"]), input:not([type]):not([aria-hidden="true"]):not([tabindex="-1"]), textarea:not([aria-hidden="true"]):not([tabindex="-1"])'
   );
   const inputCount = await inputs.count();
   for (let i = 0; i < inputCount; i++) {
@@ -240,6 +240,13 @@ async function extractGreenhouseFields(formLoc: Locator): Promise<FormField[]> {
         const type = (input.getAttribute('type') ?? 'text').toLowerCase();
         if (['hidden', 'file', 'submit', 'button', 'radio', 'checkbox'].includes(type)) return null;
         if (input.readOnly || input.disabled) return null;
+        if (
+          input.getAttribute('aria-hidden') === 'true' ||
+          input.getAttribute('tabindex') === '-1' ||
+          (input.className && input.className.includes('requiredInput'))
+        ) {
+          return null;
+        }
 
         let rawLabel = '';
         if (input.id) {
@@ -270,6 +277,7 @@ async function extractGreenhouseFields(formLoc: Locator): Promise<FormField[]> {
           Boolean(input.closest('[class*="select__control"]'));
 
         return {
+          id: input.id || null,
           rawLabel,
           isRequired,
           tagName: el.tagName.toLowerCase(),
@@ -282,7 +290,10 @@ async function extractGreenhouseFields(formLoc: Locator): Promise<FormField[]> {
     if (!meta) continue;
     const label = cleanExternalLabel(meta.rawLabel);
     if (!label) continue;
-    const currentValue = ((await loc.inputValue().catch(() => '')) || '').trim() || null;
+    const stableLoc = meta.id
+      ? formLoc.locator(`[id="${meta.id.replace(/"/g, '\\"')}"]`).first()
+      : loc;
+    const currentValue = ((await stableLoc.inputValue().catch(() => '')) || '').trim() || null;
 
     fields.push({
       label,
@@ -294,7 +305,7 @@ async function extractGreenhouseFields(formLoc: Locator): Promise<FormField[]> {
             : 'text',
       isRequired: meta.isRequired,
       currentValue,
-      locator: loc,
+      locator: stableLoc,
     });
   }
 

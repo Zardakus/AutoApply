@@ -30,6 +30,10 @@ export async function pauseBetweenJobs(): Promise<void> {
 
 export async function humanType(locator: Locator, text: string): Promise<void> {
   await locator.click();
+  if (text.length > 80) {
+    await locator.fill(text);
+    return;
+  }
   await locator.fill('');
   await locator.pressSequentially(text, { delay: randomInt(45, 110) });
 }
