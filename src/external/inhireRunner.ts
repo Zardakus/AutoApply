@@ -6,7 +6,7 @@ import { getResumePath, type CandidateProfile } from '../config/profile.js';
 import type { JobRecord, JobRepository } from '../db/jobRepository.js';
 import { resolveFieldAnswer } from '../applier/answerResolver.js';
 import type { FormField } from '../applier/formMapper.js';
-import { detectJobLanguage } from '../matcher/matchService.js';
+import { detectJobLanguage, resolveDesiredSalaryBRL } from '../matcher/matchService.js';
 import {
   cleanExternalLabel,
   detectCaptchaOnPage,
@@ -125,10 +125,10 @@ export async function runInhireApplication(
     }
   }
 
-  // Pretensão salarial (InHire já aplica máscara em reais inteiros, ex.: "12000" -> R$ 12.000,00)
+  // Pretensão salarial (InHire já aplica máscara em reais inteiros, ex.: "8000" -> R$ 8.000,00)
   const salaryLoc = page.locator('input[name="salaryExpectation"]').first();
   if (await salaryLoc.isVisible().catch(() => false)) {
-    const rawSalary = String(profile.compensation.monthlyBRL);
+    const rawSalary = String(resolveDesiredSalaryBRL(profile, job));
     await humanType(salaryLoc, rawSalary);
     repo.upsertAnswer({
       jobId: job.id,
@@ -433,7 +433,7 @@ async function fillCustomInhireFields(
       locator: loc,
     };
 
-    const resolved = await resolveFieldAnswer(field, profile);
+    const resolved = await resolveFieldAnswer(field, profile, job);
     repo.upsertAnswer({
       jobId: job.id,
       questionLabel: field.label,

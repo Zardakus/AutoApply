@@ -18,6 +18,9 @@ export const ProfileSchema = z.object({
   experienceYearsBySkill: z.record(z.string(), z.number().min(0)),
   compensation: z.object({
     monthlyBRL: z.number().positive(),
+    minMonthlyBRL: z.number().positive().optional(),
+    maxMonthlyBRL: z.number().positive().optional(),
+    juniorMonthlyBRL: z.number().positive().optional(),
     contractTypes: z.array(z.string().min(1)).min(1),
   }),
   noticePeriodDays: z.number().int().min(0),

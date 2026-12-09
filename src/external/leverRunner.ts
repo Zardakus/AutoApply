@@ -111,7 +111,7 @@ export async function runLeverApplication(
   // 3. Perguntas customizadas em .application-question
   const customFields = await extractLeverCustomFields(formLoc);
   for (const field of customFields) {
-    const resolved = await resolveFieldAnswer(field, profile);
+    const resolved = await resolveFieldAnswer(field, profile, job);
     repo.upsertAnswer({
       jobId: job.id,
       questionLabel: field.label,

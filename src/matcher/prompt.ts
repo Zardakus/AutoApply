@@ -2,11 +2,11 @@ import type { CandidateProfile } from '../config/profile.js';
 
 const SCORING_RULES = [
   'Regras de pontuação:',
-  '- Penalize fortemente se a vaga exigir idioma fluente/nativo incompatível ou stack principal totalmente diferente.',
+  '- Penalize fortemente se a vaga exigir idioma fluente/nativo incompatível ou não for uma vaga de desenvolvimento de software compatível.',
   '- Penalize se exigir trabalho presencial fora da cidade/estado do candidato.',
   '- Regra de Senioridade e Moeda:',
-  '  * Se a vaga for para fora do Brasil (empresa internacional / descrição em inglês para exterior) OU com salário em Dólar (USD)/moeda estrangeira: vagas JÚNIOR, PLENO e SÊNIOR devem ser avaliadas normalmente sem penalizar por ser Júnior.',
-  '  * Se a vaga for nacional (Brasil / em Real BRL): avalie normalmente apenas vagas PLENO ou SÊNIOR. Vagas JÚNIOR em Real (BRL) só são aceitas se forem Home Office/Remoto E informarem explicitamente salário acima de R$ 5.000 (caso contrário, atribua score <= 25).',
+  '  * Se a vaga for INTERNACIONAL (fora do Brasil / empresa estrangeira / descrição em inglês para exterior / salário em USD ou moeda estrangeira) e for de desenvolvimento de software: NÃO importa o nível de senioridade (Júnior, Entry-Level, Pleno, Sênior, Staff, Lead ou Arquiteto) — avalie positivamente pela stack de desenvolvimento, sem penalizar pelo nível.',
+  '  * Se a vaga for NACIONAL (Brasil / em Real BRL): avalie normalmente vagas PLENO, SÊNIOR, TECH LEAD e ARQUITETO. Para vagas JÚNIOR nacionais (BRL): ACEITE e avalie normalmente se forem Home Office/Remoto E (informarem salário >= R$ 5.000 OU não informarem salário, pois o candidato enviará pretensão de R$ 5.000). Só atribua score <= 25 se a vaga Júnior nacional NÃO for Home Office/Remoto ou se informar explicitamente salário abaixo de R$ 5.000.',
   '- Nunca invente skills que não estejam no perfil.',
 ];
 

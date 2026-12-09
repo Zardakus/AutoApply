@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { CandidateProfile } from '../config/profile.js';
 import type { AnswerSource } from '../db/jobRepository.js';
 import { callGeminiJson, isLlmQuotaExhausted } from '../matcher/llmClient.js';
+import { resolveDesiredSalaryBRL, type JobInput } from '../matcher/matchService.js';
 import type { FormField } from './formMapper.js';
 
 export const AnswerResultSchema = z.object({
@@ -18,7 +19,8 @@ export interface ResolvedAnswer {
 
 export async function resolveFieldAnswer(
   field: FormField,
-  profile: CandidateProfile
+  profile: CandidateProfile,
+  job?: JobInput
 ): Promise<ResolvedAnswer> {
   // 1. Precedência 1: manter campo já pré-preenchido pelo LinkedIn,
   //    exceto campo de e-mail quando o profile.email preferido estiver disponível para seleção/preenchimento
@@ -41,7 +43,7 @@ export async function resolveFieldAnswer(
   }
 
   // 2. Precedência 2: regras determinísticas em profile.json
-  const deterministic = resolveDeterministic(field, profile);
+  const deterministic = resolveDeterministic(field, profile, job);
   if (deterministic !== null) {
     // Se o campo possui opções fechadas (select/radio), garante que o valor determinístico existe nas opções
     if (field.options?.length) {
@@ -71,9 +73,11 @@ export async function resolveFieldAnswer(
   }
 
   // 3. Precedência 3: llm_derived restrito a opções fechadas ou formatação de fatos do profile.json
+  const desiredSalaryForJob = resolveDesiredSalaryBRL(profile, job);
   const prompt = [
     'Você preenche formulários de candidatura seguindo estritamente a política ZERO-ALUCINAÇÃO.',
     'Use SOMENTE fatos explicitamente presentes no profile.json abaixo.',
+    `Para qualquer pergunta de pretensão/faixa salarial mensal em BRL nesta vaga específica, utilize exatamente R$ ${desiredSalaryForJob}/mês.`,
     'Retorne APENAS um objeto JSON com exatamente as chaves:',
     '- "answer": string com a resposta (ou null se o dado não existir no perfil)',
     '- "confidence": "high" ou "low"',
@@ -133,7 +137,11 @@ function matchBooleanOption(options: string[] | undefined, value: boolean): stri
   return null;
 }
 
-function resolveDeterministic(field: FormField, profile: CandidateProfile): string | null {
+function resolveDeterministic(
+  field: FormField,
+  profile: CandidateProfile,
+  job?: JobInput
+): string | null {
   const q = field.label.toLowerCase().replace(/\*\s*$/, '').trim();
 
   // Nome / Primeiro nome / Sobrenome
@@ -325,7 +333,7 @@ function resolveDeterministic(field: FormField, profile: CandidateProfile): stri
     return 'Yes';
   }
 
-  // Pretensão salarial / remuneração numérica
+  // Pretensão salarial / remuneração numérica (dinâmica conforme nível e escopo da vaga)
   if (
     (q.includes('salário') ||
       q.includes('salario') ||
@@ -340,7 +348,7 @@ function resolveDeterministic(field: FormField, profile: CandidateProfile): stri
     field.fieldType !== 'select' &&
     field.fieldType !== 'radio'
   ) {
-    return String(profile.compensation.monthlyBRL);
+    return String(resolveDesiredSalaryBRL(profile, job));
   }
 
   // Empresa atual / Cargo atual / Datas de experiência / Disponibilidade

@@ -135,7 +135,7 @@ export async function runEasyApplyForJob(
 
       const fields = await extractModalFields(modal);
       for (const field of fields) {
-        const resolved = await resolveFieldAnswer(field, profile);
+        const resolved = await resolveFieldAnswer(field, profile, job);
 
         repo.upsertAnswer({
           jobId: job.id,

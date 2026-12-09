@@ -27,11 +27,11 @@ export interface JobInput {
   description: string;
 }
 
-const JUNIOR_REGEX = /\b(jr\.?|j[uú]nior)\b/i;
+const JUNIOR_REGEX = /\b(jr\.?|j[uú]nior|entry[-\s]?level)\b/i;
 const MID_OR_SENIOR_REGEX =
   /\b(pleno|pl\.?|s[eê]nior|sr\.?|mid[-\s]?level|mid|lead|tech\s*lead|principal|staff|architect|arquiteto|especialista|specialist)\b/i;
 
-function isJuniorOnlyJob(job: JobInput): boolean {
+export function isJuniorOnlyJob(job: JobInput): boolean {
   if (JUNIOR_REGEX.test(job.title) && !MID_OR_SENIOR_REGEX.test(job.title)) {
     return true;
   }
@@ -77,16 +77,27 @@ export function detectJobLanguage(job: Pick<JobInput, 'title' | 'description'>):
 
 function isOutsideBrazilJob(job: JobInput): boolean {
   const loc = (job.location ?? '').trim();
+  const fullText = `${job.title}\n${job.company}\n${loc}\n${job.description}`;
+
+  // Se menciona explicitamente R$ / CLT / FGTS / Vale Refeição sem moeda estrangeira, é vaga nacional (Brasil)
+  if (
+    !hasForeignCurrencySalary(fullText) &&
+    /\b(clt|fgts|vale[-\s]?refei[çc][aã]o|vale[-\s]?alimenta[çc][aã]o)\b|R\$\s*\d/i.test(fullText)
+  ) {
+    return false;
+  }
+
+  // Localização explicitamente internacional (ignora termos genéricos como "Remoto" / "Home Office")
   if (
     loc.length > 0 &&
-    !/\b(brasil|brazil|goi[aá]s|goi[aâ]nia|s[aã]o\s+paulo|rio\s+de\s+janeiro|minas\s+gerais|paran[aá]|santa\s+catarina|rio\s+grande\s+do\s+sul|bahia|pernambuco|cear[aá]|distrito\s+federal|bras[ií]lia)\b/i.test(
+    !/^(remoto|remote|home\s*-?\s*office|h[ií]brido|presencial)$/i.test(loc) &&
+    !/\b(brasil|brazil|goi[aá]s|goi[aâ]nia|s[aã]o\s+paulo|rio\s+de\s+janeiro|minas\s+gerais|paran[aá]|santa\s+catarina|rio\s+grande\s+do\s+sul|bahia|pernambuco|cear[aá]|distrito\s+federal|bras[ií]lia|sp|rj|mg|rs|pr|sc|ba|pe|ce|go|df)\b/i.test(
       loc
     )
   ) {
     return true;
   }
 
-  const fullText = `${job.title}\n${job.company}\n${loc}\n${job.description}`;
   if (
     /\b(international|global\s+organization|us[-\s]based|based\s+in\s+the\s+us|foreign\s+company|latam|latin\s+america|worldwide|empresa\s+internacional|vaga\s+internacional|fora\s+do\s+brasil|exterior)\b/i.test(
       fullText
@@ -108,27 +119,43 @@ function isHomeOfficeJob(job: JobInput): boolean {
   );
 }
 
-function hasBrlSalaryAbove5000(text: string): boolean {
+export function isInternationalJob(job: JobInput): boolean {
+  const fullText = `${job.title}\n${job.location ?? ''}\n${job.description}`;
+  return hasForeignCurrencySalary(fullText) || isOutsideBrazilJob(job);
+}
+
+const NON_SALARY_CONTEXT_REGEX =
+  /\b(vale|vr|va|alimenta[çc][aã]o|refei[çc][aã]o|aux[ií]lio|benef[ií]cio|indica[çc][aã]o|headhunter|b[oô]nus|plr|ppr|cart[aã]o|gympass|wellhub|sa[úu]de|odonto|educa[çc][aã]o|curso|creche)\b/i;
+
+/**
+ * Extrai valores explícitos de salário mensal em Real (BRL) da descrição,
+ * ignorando valores pequenos de benefícios (< R$ 1.500) ou contextos de VR/VA/auxílio.
+ */
+export function extractExplicitBrlSalaries(text: string): number[] {
   const values: number[] = [];
 
   // Padrão 1: "R$ 5.500", "R$ 6000", "R$ 5.200,00"
   const brlRegex = /R\$\s*(\d{1,2}(?:\.\d{3})+|\d{4,5})(?:,\d{1,2})?/gi;
   let match: RegExpExecArray | null;
   while ((match = brlRegex.exec(text)) !== null) {
+    const prefix = text.slice(Math.max(0, match.index - 45), match.index);
+    if (NON_SALARY_CONTEXT_REGEX.test(prefix)) continue;
     const raw = (match[1] ?? '').replace(/\./g, '');
     const num = Number(raw);
-    if (!Number.isNaN(num)) values.push(num);
+    if (!Number.isNaN(num) && num >= 1500 && num <= 60000) values.push(num);
   }
 
   // Padrão 2: "R$ 6k", "R$ 5.5 mil", "salário de 6 mil"
   const kRegex =
     /(?:R\$\s*|sal[aá]rio\s*(?:de|at[eé]|:)?\s*|remunera[çc][aã]o\s*(?:de|at[eé]|:)?\s*)(\d{1,2}(?:[.,]\d)?)\s*(?:k|mil)\b/gi;
   while ((match = kRegex.exec(text)) !== null) {
+    const prefix = text.slice(Math.max(0, match.index - 45), match.index);
+    if (NON_SALARY_CONTEXT_REGEX.test(prefix)) continue;
     const num = Number((match[1] ?? '').replace(',', '.')) * 1000;
-    if (!Number.isNaN(num)) values.push(num);
+    if (!Number.isNaN(num) && num >= 1500 && num <= 60000) values.push(num);
   }
 
-  return values.some((v) => v > 5000);
+  return values;
 }
 
 export function checkJuniorEligibility(job: JobInput): {
@@ -141,28 +168,107 @@ export function checkJuniorEligibility(job: JobInput): {
   }
 
   const fullText = `${job.title}\n${job.location ?? ''}\n${job.description}`;
-  if (hasForeignCurrencySalary(fullText) || isOutsideBrazilJob(job)) {
+  if (isInternationalJob(job)) {
     return {
       isJunior: true,
       eligible: true,
-      reason: 'Vaga Júnior internacional ou em moeda estrangeira (USD).',
+      reason: 'Vaga internacional / moeda estrangeira (qualquer nível de desenvolvimento permitido).',
     };
   }
 
-  if (isHomeOfficeJob(job) && hasBrlSalaryAbove5000(fullText)) {
+  if (!isHomeOfficeJob(job)) {
     return {
       isJunior: true,
-      eligible: true,
-      reason: 'Vaga Júnior em Real (BRL) com Home Office e salário > R$ 5.000.',
+      eligible: false,
+      reason: 'Descartada: vaga Júnior nacional (BRL) não é Home Office/Remoto.',
+    };
+  }
+
+  const brlSalaries = extractExplicitBrlSalaries(fullText);
+  if (brlSalaries.length > 0 && Math.max(...brlSalaries) < 5000) {
+    return {
+      isJunior: true,
+      eligible: false,
+      reason: `Descartada: vaga Júnior nacional Home Office informa salário explícito abaixo de R$ 5.000 (máx. R$ ${Math.max(...brlSalaries)}).`,
     };
   }
 
   return {
     isJunior: true,
-    eligible: false,
+    eligible: true,
     reason:
-      'Descartada: vaga Júnior nacional (BRL) sem salário explícito acima de R$ 5.000 e Home Office.',
+      brlSalaries.length > 0
+        ? 'Vaga Júnior nacional Home Office com salário >= R$ 5.000.'
+        : 'Vaga Júnior nacional Home Office sem salário informado — elegível com pretensão de R$ 5.000.',
   };
+}
+
+/**
+ * Calcula dinamicamente a pretensão salarial mensal (BRL) conforme a vaga:
+ * - Júnior nacional (Home Office): R$ 5.000 (ou teto explícito se entre 5.000 e minMonthlyBRL)
+ * - Pleno / Mid / padrão (CLT): minMonthlyBRL (R$ 8.000) | PJ: R$ 9.000
+ * - Sênior (CLT/padrão): R$ 9.000 | Sênior PJ / Internacional: maxMonthlyBRL (R$ 10.000)
+ * - Tech Lead / Arquiteto / Especialista / Staff / Principal: maxMonthlyBRL (R$ 10.000)
+ * Se a vaga informar faixa salarial em BRL que se sobreponha a [8.000, 10.000], ajusta dentro da interseção.
+ */
+export function resolveDesiredSalaryBRL(
+  profile: CandidateProfile,
+  job?: JobInput
+): number {
+  const min = profile.compensation.minMonthlyBRL ?? 8000;
+  const max = profile.compensation.maxMonthlyBRL ?? 10000;
+  const mid = Math.round(((min + max) / 2) / 500) * 500;
+  const junior = profile.compensation.juniorMonthlyBRL ?? 5000;
+
+  if (!job) {
+    return Math.min(max, Math.max(min, profile.compensation.monthlyBRL));
+  }
+
+  const fullText = `${job.title}\n${job.location ?? ''}\n${job.description}`;
+  const international = isInternationalJob(job);
+  const brlSalaries = extractExplicitBrlSalaries(fullText);
+
+  // Vaga Júnior nacional (BRL): envia R$ 5.000 (ou até min caso a vaga informe explícito acima de 5.000)
+  if (isJuniorOnlyJob(job) && !international) {
+    if (brlSalaries.length > 0) {
+      const topStated = Math.max(...brlSalaries);
+      if (topStated >= junior) {
+        return Math.min(min, Math.round(topStated / 500) * 500);
+      }
+    }
+    return junior;
+  }
+
+  const title = job.title;
+  const isLeadOrArchitect =
+    /\b(tech\s*lead|technical\s*lead|lead|arquiteto|architect|especialista|specialist|principal|staff)\b/i.test(
+      title
+    );
+  const isSenior = /\b(s[eê]nior|sr\.?)\b/i.test(title);
+  const isPjOnly = /\b(pj|pessoa\s+jur[ií]dica)\b/i.test(fullText) && !/\bclt\b/i.test(fullText);
+
+  let target: number;
+  if (isLeadOrArchitect) {
+    target = max;
+  } else if (isSenior) {
+    target = isPjOnly || international ? max : mid;
+  } else {
+    target = isPjOnly ? mid : min;
+  }
+
+  // Se a descrição informa faixa salarial em BRL que intersecta [min, max], alinha dentro dessa faixa
+  if (brlSalaries.length > 0) {
+    const jobMin = Math.min(...brlSalaries);
+    const jobMax = Math.max(...brlSalaries);
+    const overlapLow = Math.max(min, jobMin);
+    const overlapHigh = Math.min(max, jobMax);
+    if (overlapLow <= overlapHigh) {
+      target = Math.min(overlapHigh, Math.max(overlapLow, target));
+      target = Math.round(target / 500) * 500;
+    }
+  }
+
+  return Math.min(max, Math.max(min, target));
 }
 
 const CORE_DOTNET_REGEX =
@@ -231,10 +337,10 @@ export function evaluatePreFilters(job: JobInput): MatchResult | null {
     return {
       score: 20,
       matchedSkills: [],
-      missingSkills: ['Senioridade Pleno/Sênior (ou Júnior > R$ 5.000 Home Office / USD)'],
+      missingSkills: ['Senioridade Pleno/Sênior (ou Júnior Home Office >= R$ 5.000 / Internacional)'],
       reason:
         juniorCheck.reason ??
-        'Vaga Júnior em BRL sem salário acima de R$ 5.000 e Home Office.',
+        'Vaga Júnior em BRL incompatível (não é Home Office ou informa salário abaixo de R$ 5.000).',
     };
   }
 

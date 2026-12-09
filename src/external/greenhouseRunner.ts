@@ -97,7 +97,7 @@ export async function runGreenhouseApplication(
       continue;
     }
 
-    const resolved = await resolveFieldAnswer(field, profile);
+    const resolved = await resolveFieldAnswer(field, profile, job);
 
     repo.upsertAnswer({
       jobId: job.id,

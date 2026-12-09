@@ -24,7 +24,10 @@
     "React": 3
   },
   "compensation": {
-    "monthlyBRL": 12000,
+    "monthlyBRL": 9000,
+    "minMonthlyBRL": 8000,
+    "maxMonthlyBRL": 10000,
+    "juniorMonthlyBRL": 5000,
     "contractTypes": ["CLT", "PJ"]
   },
   "noticePeriodDays": 0,
