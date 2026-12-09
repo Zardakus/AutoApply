@@ -80,6 +80,48 @@ export const SEARCH_QUERIES: SearchQueryConfig[] = [
     remoteOnly: true,
     timePostedSeconds: 2592000,
   },
+  {
+    name: 'desenvolvedor-csharp-pleno-senior-7d',
+    keywords: 'Desenvolvedor C# Pleno OR Sênior',
+    location: 'Brasil',
+    remoteOnly: true,
+    timePostedSeconds: 604800,
+  },
+  {
+    name: 'desenvolvedor-fullstack-dotnet-7d',
+    keywords: 'Desenvolvedor Full Stack .NET',
+    location: 'Brasil',
+    remoteOnly: true,
+    timePostedSeconds: 604800,
+  },
+  {
+    name: 'dotnet-latam-easy-apply-7d',
+    keywords: '".NET" OR "C#" Developer',
+    location: 'Latin America',
+    remoteOnly: true,
+    timePostedSeconds: 604800,
+  },
+  {
+    name: 'software-engineer-csharp-latam-30d',
+    keywords: '"Software Engineer" ("C#" OR ".NET")',
+    location: 'Latin America',
+    remoteOnly: true,
+    timePostedSeconds: 2592000,
+  },
+  {
+    name: 'fullstack-dotnet-latam-30d',
+    keywords: '"Full Stack" (".NET" OR "C#")',
+    location: 'Latin America',
+    remoteOnly: true,
+    timePostedSeconds: 2592000,
+  },
+  {
+    name: 'backend-dotnet-south-america-30d',
+    keywords: '"Backend" (".NET" OR "C#")',
+    location: 'South America',
+    remoteOnly: true,
+    timePostedSeconds: 2592000,
+  },
 ];
 
 /**

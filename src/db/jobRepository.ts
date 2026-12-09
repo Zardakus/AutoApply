@@ -167,7 +167,7 @@ export class JobRepository {
            FROM jobs
            WHERE status = 'applied'
              AND COALESCE(apply_type, 'easy_apply') = ?
-             AND applied_at >= datetime('now', '-24 hours')`
+             AND date(applied_at, 'localtime') = date('now', 'localtime')`
         )
         .get(applyType) as { total: number };
       return row.total;
@@ -178,7 +178,7 @@ export class JobRepository {
          FROM jobs
          WHERE status = 'applied'
            AND COALESCE(apply_type, 'easy_apply') = 'easy_apply'
-           AND applied_at >= datetime('now', '-24 hours')`
+           AND date(applied_at, 'localtime') = date('now', 'localtime')`
       )
       .get() as { total: number };
     return row.total;

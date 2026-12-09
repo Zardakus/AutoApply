@@ -260,29 +260,34 @@ function resolveDeterministic(
     }
   }
 
-  // Perguntas de anos de experiência por skill (ordenadas do nome mais longo para o mais curto)
+  // Perguntas de anos de experiência ou uso diário/prático por skill (ordenadas do nome mais longo para o mais curto)
   if (
     q.includes('years') ||
     q.includes('anos') ||
     q.includes('tempo de experiência') ||
     q.includes('experiência com') ||
+    q.includes('experiência prática') ||
+    q.includes('experiencia pratica') ||
     q.includes('experiência profissional') ||
+    q.includes('hands-on experience') ||
     q.includes('experience with') ||
-    q.includes('experience in')
+    q.includes('experience in') ||
+    q.includes('daily basis') ||
+    q.includes('write or review')
   ) {
     const sortedSkills = Object.entries(profile.experienceYearsBySkill).sort(
       (a, b) => b[0].length - a[0].length
     );
     const matchedSkill = sortedSkills.find(([skill]) => matchesSkillInText(q, skill));
 
-    // Pergunta booleana (Yes/No) do tipo "Possui experiência profissional com desenvolvimento em Java?"
+    // Pergunta booleana (Yes/No) do tipo "Possui experiência prática com Quarkus?" ou "Do you write C# daily?"
     if (field.fieldType === 'radio' || field.fieldType === 'select') {
       if (matchedSkill) {
         return matchBooleanOption(field.options, true);
       }
       if (
-        /\b(possui|tem|have|has)\b.*\b(experi[eê]ncia|experience)\b/i.test(q) &&
-        /\b(com|em|with|in)\b/i.test(q)
+        (/\b(possui|tem|have|has|do you)\b.*\b(experi[eê]ncia|experience|write|review|use|work)\b/i.test(q) &&
+          /\b(com|em|with|in|code|daily)\b/i.test(q))
       ) {
         return matchBooleanOption(field.options, false);
       }

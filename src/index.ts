@@ -223,7 +223,7 @@ async function main(): Promise<void> {
           const extAppliedLast24h = repo.countAppliedLast24h('external');
           if (extAppliedLast24h >= env.MAX_DAILY_EXTERNAL_APPLIES) {
             console.log(
-              `[quota] Limite de ${env.MAX_DAILY_EXTERNAL_APPLIES} candidaturas externas nas últimas 24h atingido.`
+              `[quota] Limite diário de ${env.MAX_DAILY_EXTERNAL_APPLIES} candidaturas externas atingido hoje.`
             );
             break;
           }
@@ -259,7 +259,7 @@ async function main(): Promise<void> {
         if (mode !== 'dry') {
           const appliedLast24h = repo.countAppliedLast24h('easy_apply');
           if (appliedLast24h >= env.MAX_DAILY_APPLIES) {
-            console.log(`[quota] Limite de ${env.MAX_DAILY_APPLIES} candidaturas nas últimas 24h atingido.`);
+            console.log(`[quota] Limite diário de ${env.MAX_DAILY_APPLIES} candidaturas atingido hoje.`);
             break;
           }
         }
